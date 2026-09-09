@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+import sys
+import json
+import shlex
+from pipes_core import (
+    parse_cell, cell_str, parse_dirs, cell_type, all_cells, FIXED_CELLS,
+    ENTRIES, NAMED_CELLS, COLS,
+)
+from pipes_state import PuzzleState
+from pipes_constraints import run_all_checks
+from pipes_verify import verify
+
+HELP = """
+Commands:
+  place <cell> <dirs> [name]   Place a cell. dirs = combination of N,S,E,W
+                                (aliases up/down/left/right/U/D/L/R also work,
+                                comma or space separated, e.g. "N,E" or "up right").
+                                Optional [name] tags it as a special cell
+                                (r8t, gal, stu, gar, pol, lok, pmp, sau, bal,
+                                 frz, mir, obs, boi).
+                                Example: place A5 down gar
+                                Example: place D4 N,E,S pol
+  undo                          Undo the last placement.
+  show                          Print the grid.
+  status                        Show pool counts / named cell placements.
+  info <cell>                   Show info about one cell.
+  dist <cell>                   Show current graph distance from C1 and B8.
+  check                         Run all hard-constraint checks on the CURRENT
+                                (possibly partial) grid. Fast, heuristic-only
+                                for anything not yet fully determined.
+  verify [nodes] [seconds]      Run a real backtracking search to see if the
+                                CURRENT partial grid can be completed into a
+                                full legal solution. Defaults: 200000 nodes,
+                                20 seconds. Reports SAT (shows a witness),
+                                UNSAT (provably impossible), or UNKNOWN
+                                (budget ran out first).
+  save <file>                   Save current state to a JSON file.
+  load <file>                   Load state from a JSON file.
+  cells                         List all named-cell targets and whether placed.
+  help                          Show this text.
+  quit / exit                   Leave.
+"""
+
+
+def print_checks(state, full=False):
+    for name, status, msg in run_all_checks(state, full=full):
+        print(f"  [{status:9s}] {name:12s} {msg}")
+
+
+def cmd_place(state, args):
+    if len(args) < 2:
+        print("Usage: place <cell> <dirs> [name]")
+        return
+    pos = parse_cell(args[0])
+    name = None
+    dir_tokens = args[1:]
+    if dir_tokens[-1].lower() in NAMED_CELLS:
+        name = dir_tokens[-1].lower()
+        dir_tokens = dir_tokens[:-1]
+    dirs = parse_dirs(" ".join(dir_tokens))
+    state.place(pos, dirs, name)
+    ct = cell_type(dirs)
+    tag = f" named '{name}'" if name else ""
+    print(f"Placed {cell_str(pos)} as {ct} {sorted(dirs)}{tag}.")
+
+
+def cmd_undo(state, args):
+    pos = state.undo()
+    print(f"Undid placement at {cell_str(pos)}.")
+
+
+def cmd_show(state, args):
+    print(state.render())
+
+
+def cmd_status(state, args):
+    print(state.pool_report())
+    print()
+    print("Named placements:")
+    for name in NAMED_CELLS:
+        if name in state.named_pos:
+            print(f"  {name}: {cell_str(state.named_pos[name])}")
+        else:
+            print(f"  {name}: (not placed)")
+    print()
+    filled = len(state.grid)
+    print(f"Filled {filled}/45 cells ({45 - filled} remaining).")
+
+
+def cmd_info(state, args):
+    if not args:
+        print("Usage: info <cell>")
+        return
+    pos = parse_cell(args[0])
+    print(state.cell_info(pos))
+
+
+def cmd_dist(state, args):
+    if not args:
+        print("Usage: dist <cell>")
+        return
+    pos = parse_cell(args[0])
+    d_c1 = state.bfs_from([parse_cell('C1')])
+    d_b8 = state.bfs_from([parse_cell('B8')])
+    dc1 = d_c1.get(pos, 'unreachable')
+    db8 = d_b8.get(pos, 'unreachable')
+    print(f"{cell_str(pos)}: distance from C1 = {dc1}, distance from B8 = {db8}")
+
+
+def cmd_check(state, args):
+    print_checks(state, full=False)
+
+
+def cmd_verify(state, args):
+    nodes = int(args[0]) if len(args) > 0 else 200000
+    seconds = float(args[1]) if len(args) > 1 else 20.0
+    print(f"Running backtracking verification (node budget={nodes}, time budget={seconds}s)...")
+    res = verify(state, node_budget=nodes, time_budget=seconds)
+    print(f"Result: {res.result}  (nodes explored: {res.nodes}, time: {res.elapsed:.2f}s)")
+    if res.note:
+        print(res.note)
+    if res.result == 'SAT':
+        tmp = PuzzleState.__new__(PuzzleState)
+        tmp.grid = res.assignment
+        tmp.named_pos = {}
+        for pos, c in res.assignment.items():
+            if c['name']:
+                tmp.named_pos[c['name']] = pos
+        tmp.placed_unnamed = {}
+        tmp.history = []
+        print()
+        print(tmp.render())
+        print()
+        print("Full-grid constraint check on this witness solution:")
+        for name, status, msg in run_all_checks(tmp, full=True):
+            print(f"  [{status:9s}] {name:12s} {msg}")
+
+
+def cmd_cells(state, args):
+    for name, ctype in NAMED_CELLS.items():
+        where = cell_str(state.named_pos[name]) if name in state.named_pos else "-"
+        print(f"  {name:5s} ({ctype})  -> {where}")
+
+
+def serialize(state):
+    data = {
+        'placed': []
+    }
+    for pos in state.history:
+        c = state.grid[pos]
+        data['placed'].append({
+            'pos': cell_str(pos),
+            'dirs': sorted(c['dirs']),
+            'name': c['name'],
+        })
+    return data
+
+
+def cmd_save(state, args):
+    if not args:
+        print("Usage: save <file>")
+        return
+    with open(args[0], 'w') as f:
+        json.dump(serialize(state), f, indent=2)
+    print(f"Saved to {args[0]}.")
+
+
+def cmd_load(state, args):
+    if not args:
+        print("Usage: load <file>")
+        return
+    with open(args[0]) as f:
+        data = json.load(f)
+    new_state = PuzzleState()
+    for item in data['placed']:
+        pos = parse_cell(item['pos'])
+        dirs = parse_dirs(" ".join(item['dirs']))
+        new_state.place(pos, dirs, item['name'])
+    state.grid = new_state.grid
+    state.named_pos = new_state.named_pos
+    state.placed_unnamed = new_state.placed_unnamed
+    state.history = new_state.history
+    print(f"Loaded {args[0]} ({len(state.history)} placements).")
+
+
+DISPATCH = {
+    'place': cmd_place, 'p': cmd_place,
+    'undo': cmd_undo, 'u': cmd_undo,
+    'show': cmd_show, 's': cmd_show,
+    'status': cmd_status, 'st': cmd_status,
+    'info': cmd_info, 'i': cmd_info,
+    'dist': cmd_dist,
+    'check': cmd_check, 'c': cmd_check,
+    'verify': cmd_verify, 'v': cmd_verify,
+    'cells': cmd_cells,
+    'save': cmd_save,
+    'load': cmd_load,
+}
+
+
+def main():
+    state = PuzzleState()
+    print("Pipes puzzle solver. Type 'help' for commands.")
+    print(state.render())
+    while True:
+        try:
+            line = input("\n> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not line:
+            continue
+        try:
+            parts = shlex.split(line)
+        except ValueError as e:
+            print(f"Parse error: {e}")
+            continue
+        cmd, args = parts[0].lower(), parts[1:]
+        if cmd in ('quit', 'exit', 'q'):
+            break
+        if cmd in ('help', 'h', '?'):
+            print(HELP)
+            continue
+        fn = DISPATCH.get(cmd)
+        if fn is None:
+            print(f"Unknown command {cmd!r}. Type 'help'.")
+            continue
+        try:
+            fn(state, args)
+        except Exception as e:
+            print(f"Error: {e}")
+
+
+if __name__ == '__main__':
+    main()

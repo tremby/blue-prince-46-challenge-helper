@@ -1,0 +1,105 @@
+# Pipes Puzzle Solver (interactive REPL)
+
+## Run it
+
+```
+python3 pipes_repl.py
+```
+
+No dependencies beyond the Python 3 standard library.
+
+## Files
+
+- `pipes_core.py` — grid geometry, directions, cell-type logic, the piece pool, named-cell definitions.
+- `pipes_state.py` — the mutable puzzle state: placements, undo history, pool bookkeeping, the
+  complete-connection graph (matched edges), BFS/distance/component queries, ASCII rendering.
+- `pipes_constraints.py` — one checker function per named hard constraint (r8t, gal, stu, gar, pol,
+  bal, mir, boi) plus global connectivity, each returning `SAT` / `VIOLATED` / `PENDING` with a
+  human-readable reason.
+- `pipes_verify.py` — a backtracking solver that tries to complete the *current* partial grid into
+  a fully valid solution, respecting the pool and every hard constraint.
+- `pipes_repl.py` — the interactive command line.
+
+## Commands
+
+Type `help` inside the REPL for the full list. The core ones:
+
+```
+place <cell> <dirs> [name]     e.g. place A5 down gar
+                                e.g. place D4 N,E,S pol
+undo
+show                            ASCII-render the grid
+status                          pool counts + which named cells are placed where
+info <cell>
+dist <cell>                     BFS distance from C1 and from B8, on the CURRENT graph
+check                           run all hard-constraint checks now (fast, heuristic)
+verify [nodes] [seconds]        real backtracking search to try to complete the rest
+save <file> / load <file>       JSON snapshot of your placements
+cells                           list of all 13 named targets and their current position
+```
+
+Directions accept `N,S,E,W` or `up/down/left/right` (or `U/D/L/R`), comma- or space-separated,
+e.g. `place C3 N,E` or `place C3 up right`. Naming a piece is optional — just add the name as the
+last token, e.g. `place D8 W,N r8t`.
+
+## `check` vs `verify` — read this
+
+- **`check`** is instant and purely local: it evaluates each constraint against whatever is placed
+  right now. Anything not yet determinable (a named cell not yet placed, a path that could still
+  open up later) is reported as `PENDING`, not as a false pass or fail. Only things that are
+  *already* structurally impossible (e.g. a cell that's orphaned and has no unfilled neighbor left
+  to ever connect through) are reported `VIOLATED` early. Use this after every placement — it's
+  cheap and will catch mistakes immediately.
+
+- **`verify`** is a real search: it tries to fill in every remaining empty cell with real pool
+  pieces (respecting orientation, the pool's finite counts, and *every* hard constraint including
+  full-grid connectivity) and tells you:
+  - **SAT** — here's an actual full completion (shown), which passed every hard-constraint check.
+  - **UNSAT** — the search space was *fully* explored within budget: no completion exists from
+    this partial state. You should undo/rethink your last few placements.
+  - **UNKNOWN** — the node/time budget ran out before the search finished either way. This is not
+    a "no," it's "couldn't tell in time." Increase the budget (`verify 2000000 60`) or, more
+    effectively, place a few more cells yourself to narrow the search before asking again.
+
+  **Performance note:** the full-grid connectivity requirement (every one of the 45 cells must be
+  reachable from an entry) is a tight global constraint, and from a nearly-empty board the search
+  space is enormous — `verify` will very likely return `UNKNOWN` rather than a fast SAT/UNSAT. It
+  gets dramatically more tractable the more you've already placed by hand, which fits the
+  "solve outward from the entries" workflow you described: place a ring of cells, `check`, and
+  periodically `verify` with a modest budget as a sanity pass; save the big-budget `verify` runs
+  for when most of the board is already filled and you want a real guarantee, or when you want to
+  confirm a specific near-final state is actually completable.
+
+## Modeling notes / interpretation calls
+
+A few of the rules required picking a concrete interpretation; documented here so you can push
+back if I read something differently than you intended:
+
+- **r8t's rotate-CW rule**: I compute the shortest-path distance from the entries to r8t and look
+  at which of its two connections is the one used to reach it at that minimal distance (its
+  "first-entry" direction). If **both** of r8t's connections tie for shortest-path parent (i.e. it
+  sits on a cycle reachable equally fast from both sides), I flag that as a `VIOLATED` case, since
+  the "direction you first entered from" is then ambiguous and can't satisfy the rule for both
+  directions simultaneously (only one orientation-direction pairing can ever satisfy the CW
+  rotation identity). If you want ties treated more leniently, that's a one-line change in
+  `check_r8t`.
+- **"Reachable without passing through X"** (gal/r8t, pol/lok/pmp/sau): implemented exactly as you
+  specified — BFS from either entry with the named cell(s) removed as a node from the graph
+  entirely (can't be an intermediate hop, but can still be an endpoint itself elsewhere).
+- **boi's arrival rule**: checked as an existence condition — at least one of the two *allowed*
+  directions must be a complete connection to a neighbor that is itself connected to an entry.
+  I don't require it to be the *shortest* path, just *a* path, per your confirmation.
+- **stu's distance-3 rule**: measured strictly within C1's own BFS tree (not the union with B8's
+  component), per your clarification.
+- **bal ↔ D cell**: requires an actual complete connection (not mere grid adjacency), per your
+  clarification.
+
+## Soft preferences (not enforced by `check`/`verify`)
+
+These are only "nice to have" per the spec and are **not** hard-checked: lok/pmp/sau being farther
+than pol from a shared entry path, bal being far from any entry, frz being close to sau, mir being
+far from any entry, obs being a "medium" distance from an entry, and a single connected graph being
+preferred over two. `verify`'s witness solution is the *first* one the search happens to find that
+satisfies all the hard constraints — it is not optimized for these soft goals. If you want, I can
+add a scoring/ranking mode later that reports these distances for a candidate solution, or biases
+the search toward better soft-constraint scores.
