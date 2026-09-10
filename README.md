@@ -8,6 +8,20 @@ python3 pipes_repl.py
 
 No dependencies beyond the Python 3 standard library.
 
+### Line editing
+
+Arrow keys (left/right to edit, up/down for command history), Ctrl-A/E,
+Ctrl-R reverse search, and Tab-completion (command names, cell references,
+direction words, special-cell names) all work out of the box on Linux/macOS
+via the standard `readline` module -- no setup needed. Command history also
+persists across sessions in `~/.pipes_solver_history`.
+
+On stock Windows Python, `readline` isn't in the standard library; the script
+falls back gracefully (everything still works, you just won't get history
+persistence or Tab-completion -- though the Windows console/Terminal usually
+provides its own basic arrow-key editing regardless). `pip install
+pyreadline3` gets you the full experience there too, if you want it.
+
 ## Files
 
 - `pipes_core.py` — grid geometry, directions, cell-type logic, the piece pool, named-cell definitions.

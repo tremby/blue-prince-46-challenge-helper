@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 import sys
+import os
 import json
+import atexit
 import shlex
 from pipes_core import (
     parse_cell, cell_str, parse_dirs, cell_type, all_cells, FIXED_CELLS,
-    ENTRIES, NAMED_CELLS, COLS,
+    ENTRIES, NAMED_CELLS, COLS, NROWS,
     NAMES_BY_TYPE,
 )
 from pipes_state import PuzzleState
@@ -12,6 +14,23 @@ from pipes_constraints import run_all_checks
 from pipes_verify import verify
 import textwrap
 from itertools import zip_longest
+
+# --- optional line editing (arrow keys, history, Ctrl-R search, etc.) -------
+# `readline` is standard library on Linux/macOS and makes input() support all
+# of this automatically just by being imported. It generally isn't available
+# on stock Windows Python; pyreadline3 (pip install pyreadline3) is a drop-in
+# replacement there. Either way, the REPL works fine without it -- you just
+# lose arrow-key history recall (Windows consoles usually provide their own
+# basic line editing regardless).
+try:
+    import readline
+except ImportError:
+    try:
+        import pyreadline3 as readline
+    except ImportError:
+        readline = None
+
+HISTORY_FILE = os.path.expanduser("~/.pipes_solver_history")
 
 HELP = """
 Commands:
@@ -50,6 +69,11 @@ Commands:
   cells                         List all named-cell targets and whether placed.
   help                          Show this text.
   quit / exit                   Leave.
+
+Line editing: arrow keys, Ctrl-A/E, Ctrl-R search, and command history across
+sessions all work automatically (via the standard `readline` module). Press
+Tab to complete command names, cell references (e.g. C1..E9), direction
+words, and special-cell names (gar, rm8, etc).
 """
 
 
@@ -240,8 +264,70 @@ DISPATCH = {
     'load': cmd_load,
 }
 
+CONTROL_WORDS = ['help', 'h', '?', 'quit', 'exit', 'q']
+COMMAND_WORDS = sorted(set(DISPATCH.keys()) | set(CONTROL_WORDS))
+DIRECTION_WORDS = ['N', 'S', 'E', 'W', 'up', 'down', 'left', 'right', 'U', 'D', 'L', 'R']
+CELL_WORDS = [f"{c}{r}" for r in range(1, NROWS + 1) for c in COLS]
+NAME_WORDS = sorted(NAMED_CELLS.keys())
+ARG_VOCAB = sorted(set(DIRECTION_WORDS + CELL_WORDS + NAME_WORDS), key=str.lower)
+
+
+def _make_completer():
+    """Tab-completion: command names at the start of the line, cell refs /
+    direction words / special-cell names anywhere after that."""
+    def completer(text, state_idx):
+        line = readline.get_line_buffer()
+        begidx = readline.get_begidx()
+        before = line[:begidx]
+        if before.strip() == '':
+            pool = COMMAND_WORDS
+        else:
+            pool = ARG_VOCAB
+        matches = [w for w in pool if w.lower().startswith(text.lower())]
+        if state_idx < len(matches):
+            return matches[state_idx]
+        return None
+    return completer
+
+
+def _setup_readline():
+    """Best-effort: enables arrow-key editing/history (free once readline is
+    imported), persists history across runs, and adds Tab-completion. No-op
+    if readline isn't available on this platform."""
+    if readline is None:
+        return
+    try:
+        if os.path.exists(HISTORY_FILE):
+            readline.read_history_file(HISTORY_FILE)
+    except Exception:
+        pass
+    try:
+        readline.set_history_length(2000)
+    except Exception:
+        pass
+
+    def _save():
+        try:
+            readline.write_history_file(HISTORY_FILE)
+        except Exception:
+            pass
+    atexit.register(_save)
+
+    try:
+        readline.set_completer(_make_completer())
+        readline.set_completer_delims(' \t\n,')
+        # libedit (default readline shim on macOS) uses a different bind syntax
+        # than GNU readline.
+        if getattr(readline, '__doc__', None) and 'libedit' in readline.__doc__:
+            readline.parse_and_bind("bind ^I rl_complete")
+        else:
+            readline.parse_and_bind("tab: complete")
+    except Exception:
+        pass
+
 
 def main():
+    _setup_readline()
     state = PuzzleState()
     print("Pipes puzzle solver. Type 'help' for commands.")
     while True:
