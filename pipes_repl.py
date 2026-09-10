@@ -14,6 +14,8 @@ from pipes_constraints import run_all_checks
 from pipes_verify import verify
 import textwrap
 from itertools import zip_longest
+from shutil import get_terminal_size
+from math import ceil
 
 # --- optional line editing (arrow keys, history, Ctrl-R search, etc.) -------
 # `readline` is standard library on Linux/macOS and makes input() support all
@@ -141,16 +143,33 @@ def cmd_undo(state, args):
 
 
 def cmd_show(state, args):
+    grid_width = 32
+    min_gap = 1
+    max_gap = 2
+    min_status_width = 15
+    min_width = grid_width + min_gap + min_status_width
+    term_width = get_terminal_size().columns
+    gap_width = min(max_gap, max(min_gap, term_width - min_width))
+    width = max(min_width, term_width)
+    status_width = width - gap_width - grid_width
+
     grid_lines = state.render().split("\n")
 
     status_lines = []
-    for t in ['X', 'T', 'I', 'L', 'D']:
+    types = ['X', 'T', 'I', 'L', 'D']
+    for i, t in enumerate(types):
         status_lines.append(f"\"{t}\" remaining:")
-        status_lines += textwrap.wrap(", ".join([n for n in PIECES_BY_TYPE[t] if n not in state.piece_pos]), width=16)
-        status_lines.append("")
+        status_lines += textwrap.wrap(", ".join([PIECES.get(n).long for n in PIECES_BY_TYPE[t] if n not in state.piece_pos]), width=status_width)
+        if i < len(types) - 1:
+            status_lines.append("")
 
-    for (grid, status) in zip_longest(grid_lines, ([""] * 4) + status_lines):
-        print(f"{grid: <34}{status or ""}")
+    if len(status_lines) < len(grid_lines):
+        buffer = len(grid_lines) - len(status_lines)
+        padding = ceil(buffer / 2)
+        status_lines[0:0] = [""] * padding
+
+    for (grid, status) in zip_longest(grid_lines, status_lines):
+        print(f"{(grid or ""): <{grid_width}}{" "*gap_width}{status or ""}")
 
 
 def cmd_status(state, args):

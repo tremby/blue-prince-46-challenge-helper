@@ -235,7 +235,8 @@ class PuzzleState:
                     line += '━' if cell is not None else '─'
                 line += '━' if cell is not None else '─'
                 line += '┓' if cell is not None else '┐'
-                line += ' '
+                if pos[0] < NCOLS - 1:
+                    line += ' '
             lines.append(f"   " + line)
 
             # Middles of boxes
@@ -268,7 +269,9 @@ class PuzzleState:
                 except KeyError:
                     nextcell = None
                     next_pretend_isolated = False
-                if cell is not None and nextcell is not None and not pretend_isolated and not next_pretend_isolated and 'E' in cell['dirs'] and 'W' in nextcell['dirs']:
+                if pos[0] >= NCOLS - 1:
+                    pass
+                elif cell is not None and nextcell is not None and not pretend_isolated and not next_pretend_isolated and 'E' in cell['dirs'] and 'W' in nextcell['dirs']:
                     line += '━'
                 elif cell is not None and not pretend_isolated and 'E' in cell['dirs']:
                     line += '╸'
@@ -299,7 +302,8 @@ class PuzzleState:
                         line += '━' if cell is not None else '─'
                     line += '━' if cell is not None else '─'
                     line += '┛' if cell is not None else '┘'
-                    line += ' '
+                    if pos[0] < NCOLS - 1:
+                        line += ' '
             lines.append(f"   " + line)
 
         lines.append("               ┗━ ━┛")
