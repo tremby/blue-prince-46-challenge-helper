@@ -245,15 +245,25 @@ _FREE = [
     _P('ndl', 'needle',   'D', PieceRole.FREE),
 ]
 
-PIECES: dict = dict(_FIXED + _CONSTRAINED + _FREE)
+_entries = _FIXED + _CONSTRAINED + _FREE
+PIECES: dict = dict(_entries)
 
 # ---- sanity checks on the roster (fail loudly at import time if inconsistent) ----
-_shorts = [s for s, _ in _FIXED + _CONSTRAINED + _FREE]
-_longs = [p.long for _, p in PIECES.items()]
+_shorts = [s for s, _ in _entries]
+_longs = [p.long for _, p in _entries]
 assert len(_shorts) == len(set(_shorts)), "duplicate short piece code in roster"
 assert len(_longs) == len(set(_longs)), "duplicate long piece name in roster"
-assert not (set(s.lower() for s in _shorts) & set(l.lower() for l in _longs)), \
-    "a short code collides with a long name in roster"
+
+# Short and long names for the same entry are OK,
+# but can't collide with another entry's long name
+for short, piece in _entries:
+    for other_short, other_piece in _entries:
+        if piece is other_piece:
+            continue
+        assert short.lower() != other_piece.long.lower(), (
+            f"short code {short!r} collides with long name"
+            f"{other_piece.long!r}"
+        )
 
 FIXED_PIECES = {s: p for s, p in PIECES.items() if p.role == PieceRole.FIXED}
 CONSTRAINED_PIECES = {s: p for s, p in PIECES.items() if p.role == PieceRole.CONSTRAINED}
