@@ -66,10 +66,14 @@ def cmd_place(state, args):
     tag = f" named '{name}'" if name else ""
     print(f"Placed {cell_str(pos)} as {ct} {sorted(dirs)}{tag}.")
 
+    cmd_show(state, [])
+
 
 def cmd_undo(state, args):
     pos = state.undo()
     print(f"Undid placement at {cell_str(pos)}.")
+
+    cmd_show(state, [])
 
 
 def cmd_show(state, args):
@@ -193,6 +197,8 @@ def cmd_load(state, args):
     state.placed_unnamed = new_state.placed_unnamed
     state.history = new_state.history
     print(f"Loaded {args[0]} ({len(state.history)} placements).")
+
+    cmd_show(state, [])
 
 
 DISPATCH = {
