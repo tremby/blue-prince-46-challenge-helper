@@ -5,9 +5,9 @@ import json
 import atexit
 import shlex
 from pipes_core import (
-    parse_cell, cell_str, parse_dirs, cell_type, all_cells, FIXED_CELLS,
-    ENTRIES, NAMED_CELLS, COLS, NROWS,
-    NAMES_BY_TYPE,
+    parse_cell, cell_str, parse_dirs, cell_type, all_cells, COLS, NROWS,
+    PIECES, PieceRole, resolve_piece, ALL_PIECE_TOKENS,
+    PIECES_BY_TYPE,
 )
 from pipes_state import PuzzleState
 from pipes_constraints import run_all_checks
@@ -32,27 +32,42 @@ except ImportError:
 
 HISTORY_FILE = os.path.expanduser("~/.pipes_solver_history")
 
+ROLE_MARK = {PieceRole.FIXED: '#', PieceRole.CONSTRAINED: '*', PieceRole.FREE: ' '}
+
 HELP = """
 Commands:
-  place <cell> <dirs> [name]   Place a cell. dirs = combination of N,S,E,W
+  place <cell> <dirs> <piece>  Place a piece. dirs = combination of N,S,E,W
                                 (aliases up/down/left/right/U/D/L/R also work,
                                 comma or space separated, e.g. "N,E" or "up right").
-                                Optional [name] tags it as a special cell
-                                (rm8, gal, stu, gar, pol, lok, pmp, sau, bal,
-                                 frz, mir, obs, boi).
+                                <piece> is required -- every cell has an
+                                identity now, so name the specific piece you're
+                                placing, by its short code or its long alias
+                                (case-insensitive). Use 'pieces' to browse
+                                available ones.
                                 If <cell> is already occupied (and not one of
-                                the fixed cells C1/C9/B8), it is REPLACED: the
-                                old occupant is returned to the pool first.
+                                the fixed cells), it is REPLACED: the old
+                                occupant is returned to the pool first.
                                 Example: place A5 down gar
+                                Example: place A5 down garden      (same thing)
                                 Example: place D4 N,E,S pol
-                                Example: place A5 up        (replaces gar with
-                                                              a plain L, gar
-                                                              goes back to pool)
+                                Example: place A5 up elbow   (replaces whatever
+                                                               was at A5 with
+                                                               the free piece
+                                                               'elb', returning
+                                                               the old one)
   clear <cell>                  Remove whatever is placed at <cell> and return
                                 it to the pool (fixed cells can't be cleared).
   undo                          Undo the last placement, replacement, or clear.
   show                          Print the grid.
-  status                        Show pool counts / named cell placements.
+  status                        Show pool counts by type (free remaining /
+                                constrained placed & pending).
+  pieces [filter...]            List pieces from the roster. Filters (any
+                                combination): a role (fixed/constrained/free),
+                                a type letter (x/t/i/l/d), or placed/unplaced.
+                                '#' marks fixed pieces, '*' marks constrained
+                                ones, free ones are unmarked.
+                                Example: pieces constrained
+                                Example: pieces free d unplaced
   info <cell>                   Show info about one cell.
   dist <cell>                   Show current graph distance from C1 and B8.
   check                         Run all hard-constraint checks on the CURRENT
@@ -66,14 +81,13 @@ Commands:
                                 (budget ran out first).
   save <file>                   Save current state to a JSON file.
   load <file>                   Load state from a JSON file.
-  cells                         List all named-cell targets and whether placed.
   help                          Show this text.
   quit / exit                   Leave.
 
 Line editing: arrow keys, Ctrl-A/E, Ctrl-R search, and command history across
 sessions all work automatically (via the standard `readline` module). Press
 Tab to complete command names, cell references (e.g. C1..E9), direction
-words, and special-cell names (gar, rm8, etc).
+words, and piece names (short codes and long aliases).
 """
 
 
@@ -82,26 +96,27 @@ def print_checks(state, full=False):
         print(f"  [{status:9s}] {name:12s} {msg}")
 
 
+def _piece_tag(short):
+    pdef = PIECES[short]
+    return f"{short} ({pdef.long})"
+
+
 def cmd_place(state, args):
-    if len(args) < 2:
-        print("Usage: place <cell> <dirs> [name]")
+    if len(args) < 3:
+        print("Usage: place <cell> <dirs...> <piece>")
         return
     pos = parse_cell(args[0])
-    name = None
-    dir_tokens = args[1:]
-    if dir_tokens[-1].lower() in NAMED_CELLS:
-        name = dir_tokens[-1].lower()
-        dir_tokens = dir_tokens[:-1]
+    piece_token = args[-1]
+    dir_tokens = args[1:-1]
     dirs = parse_dirs(" ".join(dir_tokens))
-    prev = state.place(pos, dirs, name)
-    ct = cell_type(dirs)
-    tag = f" named '{name}'" if name else ""
+    prev = state.place(pos, dirs, piece_token)
+    short = resolve_piece(piece_token)
     if prev is not None:
-        prev_tag = f" (named '{prev['name']}')" if prev['name'] else ""
-        print(f"Replaced {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])}{prev_tag}, "
-              f"now {ct} {sorted(dirs)}{tag}. Old piece returned to the pool.")
+        print(f"Replaced {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])} "
+              f"[{_piece_tag(prev['piece'])}], now {state.grid[pos]['type']} {sorted(dirs)} "
+              f"[{_piece_tag(short)}]. Old piece returned to the pool.")
     else:
-        print(f"Placed {cell_str(pos)} as {ct} {sorted(dirs)}{tag}.")
+        print(f"Placed {cell_str(pos)} as {state.grid[pos]['type']} {sorted(dirs)} [{_piece_tag(short)}].")
 
     cmd_show(state, [])
 
@@ -112,8 +127,8 @@ def cmd_clear(state, args):
         return
     pos = parse_cell(args[0])
     prev = state.clear(pos)
-    tag = f" (named '{prev['name']}')" if prev['name'] else ""
-    print(f"Cleared {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])}{tag}. Returned to the pool.")
+    print(f"Cleared {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])} "
+          f"[{_piece_tag(prev['piece'])}]. Returned to the pool.")
 
     cmd_show(state, [])
 
@@ -131,7 +146,7 @@ def cmd_show(state, args):
     status_lines = []
     for t in ['X', 'T', 'I', 'L', 'D']:
         status_lines.append(f"\"{t}\" remaining:")
-        status_lines += textwrap.wrap(", ".join([n for n in NAMES_BY_TYPE[t] if n not in state.named_pos]), width=16)
+        status_lines += textwrap.wrap(", ".join([n for n in PIECES_BY_TYPE[t] if n not in state.piece_pos]), width=16)
         status_lines.append("")
 
     for (grid, status) in zip_longest(grid_lines, ([""] * 4) + status_lines):
@@ -141,15 +156,36 @@ def cmd_show(state, args):
 def cmd_status(state, args):
     print(state.pool_report())
     print()
-    print("Named placements:")
-    for name in NAMED_CELLS:
-        if name in state.named_pos:
-            print(f"  {name}: {cell_str(state.named_pos[name])}")
-        else:
-            print(f"  {name}: (not placed)")
-    print()
     filled = len(state.grid)
-    print(f"Filled {filled}/45 cells ({45 - filled} remaining).")
+    print(f"Filled {filled}/45 cells ({45 - filled} remaining). Use 'pieces' for the full roster.")
+
+
+def cmd_pieces(state, args):
+    filt = [a.lower() for a in args]
+    role_filter = next((a for a in filt if a in ('fixed', 'constrained', 'free')), None)
+    type_filter = next((a.upper() for a in filt if a.upper() in ('X', 'T', 'I', 'L', 'D')), None)
+    placed_only = 'placed' in filt
+    unplaced_only = 'unplaced' in filt
+
+    for role in (PieceRole.FIXED, PieceRole.CONSTRAINED, PieceRole.FREE):
+        if role_filter and role.value != role_filter:
+            continue
+        items = sorted((s, p) for s, p in PIECES.items() if p.role == role)
+        items.sort(key=lambda sp: (sp[1].type, sp[0]))
+        shown = []
+        for short, pdef in items:
+            if type_filter and pdef.type != type_filter:
+                continue
+            placed = short in state.piece_pos
+            if placed_only and not placed:
+                continue
+            if unplaced_only and placed:
+                continue
+            where = cell_str(state.piece_pos[short]) if placed else '-'
+            shown.append(f"  {ROLE_MARK[role]} {short:4s} {pdef.long:12s} ({pdef.type})  -> {where}")
+        if shown:
+            print(f"-- {role.value.upper()} ({len(shown)}/{len(items)} shown) --")
+            print("\n".join(shown))
 
 
 def cmd_info(state, args):
@@ -187,11 +223,7 @@ def cmd_verify(state, args):
     if res.result == 'SAT':
         tmp = PuzzleState.__new__(PuzzleState)
         tmp.grid = res.assignment
-        tmp.named_pos = {}
-        for pos, c in res.assignment.items():
-            if c['name']:
-                tmp.named_pos[c['name']] = pos
-        tmp.placed_unnamed = {}
+        tmp.piece_pos = {c['piece']: pos for pos, c in res.assignment.items()}
         tmp.history = []
         print()
         print(tmp.render())
@@ -199,12 +231,6 @@ def cmd_verify(state, args):
         print("Full-grid constraint check on this witness solution:")
         for name, status, msg in run_all_checks(tmp, full=True):
             print(f"  [{status:9s}] {name:12s} {msg}")
-
-
-def cmd_cells(state, args):
-    for name, ctype in NAMED_CELLS.items():
-        where = cell_str(state.named_pos[name]) if name in state.named_pos else "-"
-        print(f"  {name:5s} ({ctype})  -> {where}")
 
 
 def serialize(state):
@@ -215,7 +241,7 @@ def serialize(state):
         data['placed'].append({
             'pos': cell_str(pos),
             'dirs': sorted(c['dirs']),
-            'name': c['name'],
+            'piece': c['piece'],
         })
     return data
 
@@ -239,10 +265,9 @@ def cmd_load(state, args):
     for item in data['placed']:
         pos = parse_cell(item['pos'])
         dirs = parse_dirs(" ".join(item['dirs']))
-        new_state.place(pos, dirs, item['name'])
+        new_state.place(pos, dirs, item['piece'])
     state.grid = new_state.grid
-    state.named_pos = new_state.named_pos
-    state.placed_unnamed = new_state.placed_unnamed
+    state.piece_pos = new_state.piece_pos
     state.history = new_state.history
     print(f"Loaded {args[0]} ({len(state.history)} placements).")
 
@@ -255,11 +280,11 @@ DISPATCH = {
     'undo': cmd_undo, 'u': cmd_undo,
     'show': cmd_show, 's': cmd_show,
     'status': cmd_status, 'st': cmd_status,
+    'pieces': cmd_pieces, 'cells': cmd_pieces,
     'info': cmd_info, 'i': cmd_info,
     'dist': cmd_dist,
     'check': cmd_check, 'c': cmd_check,
     'verify': cmd_verify, 'v': cmd_verify,
-    'cells': cmd_cells,
     'save': cmd_save,
     'load': cmd_load,
 }
@@ -268,13 +293,13 @@ CONTROL_WORDS = ['help', 'h', '?', 'quit', 'exit', 'q']
 COMMAND_WORDS = sorted(set(DISPATCH.keys()) | set(CONTROL_WORDS))
 DIRECTION_WORDS = ['N', 'S', 'E', 'W', 'up', 'down', 'left', 'right', 'U', 'D', 'L', 'R']
 CELL_WORDS = [f"{c}{r}" for r in range(1, NROWS + 1) for c in COLS]
-NAME_WORDS = sorted(NAMED_CELLS.keys())
-ARG_VOCAB = sorted(set(DIRECTION_WORDS + CELL_WORDS + NAME_WORDS), key=str.lower)
+FILTER_WORDS = ['fixed', 'constrained', 'free', 'placed', 'unplaced']
+ARG_VOCAB = sorted(set(DIRECTION_WORDS + CELL_WORDS + FILTER_WORDS + ALL_PIECE_TOKENS), key=str.lower)
 
 
 def _make_completer():
     """Tab-completion: command names at the start of the line, cell refs /
-    direction words / special-cell names anywhere after that."""
+    direction words / piece names / filter words anywhere after that."""
     def completer(text, state_idx):
         line = readline.get_line_buffer()
         begidx = readline.get_begidx()

@@ -80,9 +80,9 @@ def check_connectivity(state, full=False):
 
 
 def check_rm8(state):
-    if 'rm8' not in state.named_pos:
+    if 'rm8' not in state.piece_pos:
         return 'PENDING', "rm8 not placed yet."
-    pos = state.named_pos['rm8']
+    pos = state.piece_pos['rm8']
     dirs = state.grid[pos]['dirs']
     if len(dirs) != 2 or dirs in (frozenset('NS'), frozenset('EW')):
         return 'VIOLATED', f"rm8 orientation {sorted(dirs)} is not a valid adjacent (L) pair."
@@ -123,16 +123,16 @@ def check_rm8(state):
 
 
 def _reachable_avoiding(state, target, avoid_names):
-    avoid_pos = {state.named_pos[n] for n in avoid_names if n in state.named_pos}
+    avoid_pos = {state.piece_pos[n] for n in avoid_names if n in state.piece_pos}
     dist = state.bfs_from(_entry_positions(), blocked=avoid_pos)
     return target in dist
 
 
 def check_gal(state):
-    if 'gal' not in state.named_pos:
+    if 'gal' not in state.piece_pos:
         return 'PENDING', "gal not placed yet."
-    pos = state.named_pos['gal']
-    if 'rm8' not in state.named_pos:
+    pos = state.piece_pos['gal']
+    if 'rm8' not in state.piece_pos:
         # can't yet prove avoidance is even meaningful, but if gal is already
         # reachable with nothing blocked, and rm8 isn't placed, it's provisionally fine.
         dist = state.bfs_from(_entry_positions())
@@ -147,9 +147,9 @@ def check_gal(state):
 
 
 def check_stu(state):
-    if 'stu' not in state.named_pos:
+    if 'stu' not in state.piece_pos:
         return 'PENDING', "stu not placed yet."
-    pos = state.named_pos['stu']
+    pos = state.piece_pos['stu']
     from pipes_core import parse_cell
     c1 = parse_cell('C1')
     dist = state.bfs_from([c1])
@@ -162,9 +162,9 @@ def check_stu(state):
 
 
 def check_gar(state):
-    if 'gar' not in state.named_pos:
+    if 'gar' not in state.piece_pos:
         return 'PENDING', "gar not placed yet."
-    pos = state.named_pos['gar']
+    pos = state.piece_pos['gar']
     d = next(iter(state.grid[pos]['dirs']))
     if d in ('E', 'S'):
         return 'SAT', f"gar at {cell_str(pos)} points {d} (ok)."
@@ -172,10 +172,10 @@ def check_gar(state):
 
 
 def check_pol(state):
-    if 'pol' not in state.named_pos:
+    if 'pol' not in state.piece_pos:
         return 'PENDING', "pol not placed yet."
-    pos = state.named_pos['pol']
-    avoid = [n for n in ('lok', 'pmp', 'sau') if n in state.named_pos]
+    pos = state.piece_pos['pol']
+    avoid = [n for n in ('lok', 'pmp', 'sau') if n in state.piece_pos]
     ok = _reachable_avoiding(state, pos, avoid)
     if ok:
         extra = "" if len(avoid) == 3 else f" (only checked against {avoid}; others not placed yet)"
@@ -186,9 +186,9 @@ def check_pol(state):
 
 
 def check_bal(state):
-    if 'bal' not in state.named_pos:
+    if 'bal' not in state.piece_pos:
         return 'PENDING', "bal not placed yet."
-    pos = state.named_pos['bal']
+    pos = state.piece_pos['bal']
     adj = state.adjacency()
     ds = [state.grid[n]['type'] for n, d in adj.get(pos, []) if n in state.grid]
     if any(t == 'D' for t in ds):
@@ -198,17 +198,17 @@ def check_bal(state):
 
 
 def check_mir(state):
-    if 'mir' not in state.named_pos:
+    if 'mir' not in state.piece_pos:
         return 'PENDING', "mir not placed yet."
-    pos = state.named_pos['mir']
+    pos = state.piece_pos['mir']
     # positional constraint already enforced at placement time; just confirm.
     return 'SAT', f"mir at {cell_str(pos)} (position constraint enforced at placement)."
 
 
 def check_boi(state):
-    if 'boi' not in state.named_pos:
+    if 'boi' not in state.piece_pos:
         return 'PENDING', "boi not placed yet."
-    pos = state.named_pos['boi']
+    pos = state.piece_pos['boi']
     dirs = frozenset(state.grid[pos]['dirs'])
     forbidden_map = {
         frozenset('WES'): 'W',

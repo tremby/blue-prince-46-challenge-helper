@@ -1,43 +1,57 @@
 import time
 import random
+from collections import defaultdict
 from pipes_core import (
-    POOL_TOTALS, NAMES_BY_TYPE, allowed_dirs, orientations_for_type,
-    name_position_ok, all_cells, neighbor, OPPOSITE, cell_str,
+    allowed_dirs, orientations_for_type, cell_type, all_cells, neighbor, OPPOSITE,
+    cell_str, PIECES, PieceRole, CONSTRAINED_PIECES, FREE_PIECES, ENTRIES as _ENTRY_POSITIONS,
+    name_position_ok,
 )
 from pipes_state import PuzzleState
 from pipes_constraints import run_all_checks
-from pipes_core import ENTRIES as _ENTRY_POSITIONS
+
+# During search, a cell not yet given a real identity for a FREE-role piece is
+# assigned this kind of placeholder instead of a real short id. Free pieces
+# are interchangeable (nothing checks their identity), so branching search on
+# *which* specific free piece goes where would multiply the search space for
+# no reason -- we only track "a free piece of this type is here" until a full
+# solution is found, then backfill real ids in one cheap pass at the end.
+FREE_PLACEHOLDER_PREFIX = '?'  # e.g. '?D' -- can't collide with a real 3-letter short code
 
 
-def make_view(grid, named_pos, placed_unnamed):
+def _is_placeholder(piece):
+    return piece.startswith(FREE_PLACEHOLDER_PREFIX)
+
+
+def make_view(grid, piece_pos):
     v = PuzzleState.__new__(PuzzleState)
     v.grid = grid
-    v.named_pos = named_pos
-    v.placed_unnamed = placed_unnamed
+    v.piece_pos = piece_pos
     v.history = []
     return v
 
 
-def domain_for(pos, grid, named_pos, placed_unnamed):
+def domain_for(pos, grid, piece_pos, free_remaining):
+    """Candidate (dirs, piece_choice) pairs for `pos`. piece_choice is either a
+    real short id (for a not-yet-placed CONSTRAINED piece whose position rule
+    is satisfied here) or a '?<type>' placeholder (standing in for "some free
+    piece of this type", if any remain)."""
     allowed = allowed_dirs(pos)
     out = []
     for ctype in ('X', 'T', 'I', 'L', 'D'):
         orientations = orientations_for_type(ctype, allowed)
         if not orientations:
             continue
-        total = POOL_TOTALS[ctype]
-        n_named = len(NAMES_BY_TYPE[ctype])
-        unnamed_left = total - n_named - placed_unnamed[ctype]
-        if unnamed_left > 0:
+        if free_remaining[ctype] > 0:
+            placeholder = FREE_PLACEHOLDER_PREFIX + ctype
             for ori in orientations:
-                out.append((ori, None))
-        for name in NAMES_BY_TYPE[ctype]:
-            if name in named_pos:
+                out.append((ori, placeholder))
+        for short, pdef in CONSTRAINED_PIECES.items():
+            if pdef.type != ctype or short in piece_pos:
                 continue
-            if not name_position_ok(name, pos):
+            if not name_position_ok(short, pos):
                 continue
             for ori in orientations:
-                out.append((ori, name))
+                out.append((ori, short))
     return out
 
 
@@ -59,7 +73,7 @@ def value_order_key(cand, pos, grid, entry_reach):
     """Prefer orientations that already form matched edges with filled neighbors,
     weighting edges toward entry-connected cells even higher. Pure search heuristic,
     doesn't affect correctness."""
-    dirs, name = cand
+    dirs, piece_choice = cand
     score = 0
     for d in dirs:
         nb = neighbor(pos, d)
@@ -77,14 +91,39 @@ class VerifyResult:
         self.note = note
 
 
+def _backfill_free_pieces(grid, piece_pos):
+    """Replace '?<type>' placeholders in a completed grid with real, distinct
+    FREE-role piece ids of the matching type. Any assignment is valid -- free
+    pieces carry no constraint -- so this is just bookkeeping, not a search."""
+    available = defaultdict(list)
+    for short, pdef in FREE_PIECES.items():
+        if short not in piece_pos:
+            available[pdef.type].append(short)
+    final_grid = dict(grid)
+    final_piece_pos = dict(piece_pos)
+    for pos, entry in list(final_grid.items()):
+        if _is_placeholder(entry['piece']):
+            ctype = entry['type']
+            real_id = available[ctype].pop()
+            new_entry = dict(entry)
+            new_entry['piece'] = real_id
+            final_grid[pos] = new_entry
+            final_piece_pos[real_id] = pos
+    return final_grid, final_piece_pos
+
+
 def verify(state, node_budget=200000, time_budget=20.0, seed=0):
     """Try to complete `state`'s partial grid into a full valid solution.
     Returns a VerifyResult. Does not mutate `state`."""
     rng = random.Random(seed)
     grid = dict(state.grid)
-    named_pos = dict(state.named_pos)
-    placed_unnamed = dict(state.placed_unnamed)
+    piece_pos = dict(state.piece_pos)
     unfilled = [p for p in all_cells() if p not in grid]
+
+    free_remaining = {t: 0 for t in ('X', 'T', 'I', 'L', 'D')}
+    for short, pdef in FREE_PIECES.items():
+        if short not in piece_pos:
+            free_remaining[pdef.type] += 1
 
     start = time.time()
     nodes = [0]
@@ -98,7 +137,7 @@ def verify(state, node_budget=200000, time_budget=20.0, seed=0):
         best = None
         best_key = None
         for pos in remaining:
-            dom = domain_for(pos, grid, named_pos, placed_unnamed)
+            dom = domain_for(pos, grid, piece_pos, free_remaining)
             if len(dom) == 0:
                 return pos, dom  # immediate failure signal
             n_filled_neighbors = sum(
@@ -109,18 +148,17 @@ def verify(state, node_budget=200000, time_budget=20.0, seed=0):
             if best_key is None or key < best_key:
                 best_key = key
                 best = pos
-                best_dom = dom
-        return best, domain_for(best, grid, named_pos, placed_unnamed)
+        return best, domain_for(best, grid, piece_pos, free_remaining)
 
     def recurse(remaining):
         if deadline_hit():
             exhausted[0] = False
             return None
         if not remaining:
-            view = make_view(grid, named_pos, placed_unnamed)
+            view = make_view(grid, piece_pos)
             checks = run_all_checks(view, full=True)
             if all(status == 'SAT' for _, status, _ in checks):
-                return dict(grid)
+                return dict(grid), dict(piece_pos)
             return None
 
         pos, dom = pick_variable(remaining)
@@ -128,17 +166,18 @@ def verify(state, node_budget=200000, time_budget=20.0, seed=0):
         if not dom:
             return None  # dead end: no legal piece fits here
 
-        view = make_view(grid, named_pos, placed_unnamed)
+        view = make_view(grid, piece_pos)
         entry_reach = set(view.bfs_from(_ENTRY_POSITIONS).keys())
         dom = sorted(dom, key=lambda c: value_order_key(c, pos, grid, entry_reach))
 
         rest = [p for p in remaining if p != pos]
-        for dirs, name in dom:
-            grid[pos] = {'dirs': dirs, 'type': _type_of(dirs), 'name': name, 'fixed': False}
-            if name is not None:
-                named_pos[name] = pos
+        for dirs, piece_choice in dom:
+            ctype = cell_type(dirs)
+            grid[pos] = {'dirs': dirs, 'type': ctype, 'piece': piece_choice, 'fixed': False}
+            if _is_placeholder(piece_choice):
+                free_remaining[ctype] -= 1
             else:
-                placed_unnamed[_type_of(dirs)] += 1
+                piece_pos[piece_choice] = pos
 
             ok_local = not has_dead_isolation(pos, grid)
             if ok_local:
@@ -155,10 +194,10 @@ def verify(state, node_budget=200000, time_budget=20.0, seed=0):
                     return res
 
             # undo
-            if name is not None:
-                del named_pos[name]
+            if _is_placeholder(piece_choice):
+                free_remaining[ctype] += 1
             else:
-                placed_unnamed[_type_of(dirs)] -= 1
+                del piece_pos[piece_choice]
             del grid[pos]
 
             if deadline_hit():
@@ -166,14 +205,11 @@ def verify(state, node_budget=200000, time_budget=20.0, seed=0):
                 return None
         return None
 
-    def _type_of(dirs):
-        from pipes_core import cell_type
-        return cell_type(dirs)
-
-    result_grid = recurse(unfilled)
+    result = recurse(unfilled)
     elapsed = time.time() - start
-    if result_grid is not None:
-        return VerifyResult('SAT', assignment=result_grid, nodes=nodes[0], elapsed=elapsed)
+    if result is not None:
+        final_grid, final_piece_pos = _backfill_free_pieces(*result)
+        return VerifyResult('SAT', assignment=final_grid, nodes=nodes[0], elapsed=elapsed)
     if exhausted[0]:
         return VerifyResult('UNSAT', nodes=nodes[0], elapsed=elapsed,
                              note="Search space fully explored within budget: provably no completion exists.")

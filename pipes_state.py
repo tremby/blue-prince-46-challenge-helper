@@ -3,44 +3,48 @@ import copy
 from pipes_core import (
     COLS, NROWS, NCOLS, DIRS, DELTA, OPPOSITE, CW,
     parse_cell, cell_str, all_cells, neighbor, allowed_dirs, parse_dirs,
-    cell_type, orientations_for_type, POOL_TOTALS, NAMED_CELLS, NAMES_BY_TYPE,
-    FIXED_CELLS, ENTRIES, name_position_ok,
+    cell_type, orientations_for_type,
+    PIECES, PieceRole, FIXED_PIECES, POOL_PIECES, CONSTRAINED_PIECES,
+    FREE_PIECES, PIECES_BY_TYPE, POOL_TOTALS, resolve_piece, name_position_ok,
 )
 
 
 class PuzzleState:
     def __init__(self):
-        # grid[pos] = {'dirs': frozenset, 'type': str, 'name': str or None, 'fixed': bool}
+        # grid[pos] = {'dirs': frozenset, 'type': str, 'piece': short_id, 'fixed': bool}
         self.grid = {}
-        self.named_pos = {}          # name -> pos
-        self.placed_unnamed = {t: 0 for t in POOL_TOTALS}
+        self.piece_pos = {}          # short piece id -> pos, for EVERY placed piece (fixed + pool)
         # history is a stack of actions: {'pos': pos, 'prev': entry_or_None, 'new': entry_or_None}
         # 'prev' is the cell entry that occupied pos before this action (None if it was empty).
         # 'new' is the cell entry that occupies pos after this action (None if this action cleared it).
         self.history = []
-        for pos, data in FIXED_CELLS.items():
-            self.grid[pos] = {'dirs': data['dirs'], 'type': cell_type(data['dirs']), 'name': data['name'], 'fixed': True}
+        for short, pdef in FIXED_PIECES.items():
+            self.grid[pdef.pos] = {'dirs': pdef.dirs, 'type': pdef.type, 'piece': short, 'fixed': True}
+            self.piece_pos[short] = pdef.pos
 
     # ---------------- pool accounting ----------------
 
-    def unnamed_remaining(self, ctype):
-        total = POOL_TOTALS[ctype]
-        n_named = len(NAMES_BY_TYPE[ctype])
-        return total - n_named - self.placed_unnamed[ctype]
+    def is_piece_placed(self, short):
+        return short in self.piece_pos
 
-    def named_available(self, name):
-        return name in NAMED_CELLS and name not in self.named_pos
+    def remaining_pool_pieces(self, ctype=None):
+        """Short ids of pool pieces (constrained + free) not yet placed."""
+        out = [s for s in POOL_PIECES if s not in self.piece_pos]
+        if ctype is not None:
+            out = [s for s in out if POOL_PIECES[s].type == ctype]
+        return out
 
     def pool_report(self):
         lines = []
         for t in ['X', 'T', 'I', 'L', 'D']:
-            names = NAMES_BY_TYPE[t]
-            placed_names = [n for n in names if n in self.named_pos]
-            pending_names = [n for n in names if n not in self.named_pos]
+            free_ids = [s for s in FREE_PIECES if FREE_PIECES[s].type == t]
+            free_remaining = [s for s in free_ids if s not in self.piece_pos]
+            con_ids = [s for s in CONSTRAINED_PIECES if CONSTRAINED_PIECES[s].type == t]
+            con_placed = sorted(s for s in con_ids if s in self.piece_pos)
+            con_pending = sorted(s for s in con_ids if s not in self.piece_pos)
             lines.append(
-                f"{t}: unnamed remaining {self.unnamed_remaining(t)} "
-                f"(of {POOL_TOTALS[t] - len(names)}); "
-                f"named placed: {placed_names or '-'}; named pending: {pending_names or '-'}"
+                f"{t}: free remaining {len(free_remaining)}/{len(free_ids)}; "
+                f"constrained placed: {con_placed or '-'}; constrained pending: {con_pending or '-'}"
             )
         return "\n".join(lines)
 
@@ -49,30 +53,28 @@ class PuzzleState:
     def is_filled(self, pos):
         return pos in self.grid
 
-    def _consume_pool(self, pos, entry):
-        if entry['name'] is not None:
-            self.named_pos[entry['name']] = pos
-        else:
-            self.placed_unnamed[entry['type']] += 1
+    def place(self, pos, dirs, piece_token):
+        """Attempt a placement of the named piece. If `pos` already holds a
+        (non-fixed) piece, it's replaced -- the old occupant is returned to
+        the pool first. Raises ValueError on any violation, leaving state
+        unchanged on failure. Returns the displaced entry (dict) if this was
+        a replacement, else None."""
+        short = resolve_piece(piece_token)
+        pdef = PIECES[short]
 
-    def _release_pool(self, entry):
-        if entry['name'] is not None:
-            del self.named_pos[entry['name']]
-        else:
-            self.placed_unnamed[entry['type']] -= 1
-
-    def place(self, pos, dirs, name=None):
-        """Attempt a placement. If `pos` already holds a (non-fixed) cell, it is
-        replaced -- the old occupant is returned to the pool first. Raises
-        ValueError on any violation, leaving state unchanged on failure.
-        Returns the displaced entry (dict) if this was a replacement, else None."""
+        if pdef.role == PieceRole.FIXED:
+            raise ValueError(f"{short} ({pdef.long}) is a fixed piece, placed automatically; "
+                              f"it can't be placed manually.")
+        if short in self.piece_pos:
+            raise ValueError(f"{short} ({pdef.long}) has already been placed at "
+                              f"{cell_str(self.piece_pos[short])}.")
         if pos in self.grid and self.grid[pos]['fixed']:
             raise ValueError(f"{cell_str(pos)} is a fixed cell and cannot be replaced.")
 
         prev_copy = None
         if pos in self.grid:
             prev_copy = dict(self.grid[pos])
-            self._release_pool(prev_copy)
+            del self.piece_pos[prev_copy['piece']]
             del self.grid[pos]
 
         try:
@@ -82,41 +84,33 @@ class PuzzleState:
                 raise ValueError(f"{cell_str(pos)}: direction(s) {sorted(bad)} would point off the "
                                   f"grid (allowed here: {sorted(allowed)}).")
             ctype = cell_type(dirs)  # raises if invalid size
-            if name is not None:
-                if name not in NAMED_CELLS:
-                    raise ValueError(f"Unknown named cell {name!r}.")
-                if NAMED_CELLS[name] != ctype:
-                    raise ValueError(f"{name!r} must be a {NAMED_CELLS[name]} cell, not {ctype}.")
-                if name in self.named_pos:
-                    raise ValueError(f"{name!r} has already been placed at {cell_str(self.named_pos[name])}.")
-                if not name_position_ok(name, pos):
-                    raise ValueError(f"{name!r} is not allowed at position {cell_str(pos)} "
-                                      f"(positional constraint).")
-            else:
-                if self.unnamed_remaining(ctype) <= 0:
-                    raise ValueError(f"No unnamed {ctype} cells remaining in the pool.")
+            if ctype != pdef.type:
+                raise ValueError(f"{short} ({pdef.long}) is a {pdef.type} cell, not {ctype}.")
+            if pdef.role == PieceRole.CONSTRAINED and not name_position_ok(short, pos):
+                raise ValueError(f"{short} ({pdef.long}) is not allowed at position {cell_str(pos)} "
+                                  f"(positional constraint).")
         except ValueError:
             # roll back the release of the previous occupant so failure is a no-op
             if prev_copy is not None:
                 self.grid[pos] = prev_copy
-                self._consume_pool(pos, prev_copy)
+                self.piece_pos[prev_copy['piece']] = pos
             raise
 
-        new_entry = {'dirs': dirs, 'type': ctype, 'name': name, 'fixed': False}
+        new_entry = {'dirs': dirs, 'type': ctype, 'piece': short, 'fixed': False}
         self.grid[pos] = new_entry
-        self._consume_pool(pos, new_entry)
+        self.piece_pos[short] = pos
         self.history.append({'pos': pos, 'prev': prev_copy, 'new': dict(new_entry)})
         return prev_copy
 
     def clear(self, pos):
-        """Remove whatever is placed at `pos`, returning it to the pool. Raises
-        ValueError if the cell is empty or fixed. Returns the removed entry."""
+        """Remove whatever piece is placed at `pos`, returning it to the pool.
+        Raises ValueError if the cell is empty or fixed. Returns the removed entry."""
         if pos not in self.grid:
             raise ValueError(f"{cell_str(pos)} is already empty.")
         if self.grid[pos]['fixed']:
             raise ValueError(f"{cell_str(pos)} is a fixed cell and cannot be cleared.")
         prev_copy = dict(self.grid[pos])
-        self._release_pool(prev_copy)
+        del self.piece_pos[prev_copy['piece']]
         del self.grid[pos]
         self.history.append({'pos': pos, 'prev': prev_copy, 'new': None})
         return prev_copy
@@ -127,11 +121,11 @@ class PuzzleState:
         action = self.history.pop()
         pos = action['pos']
         if action['new'] is not None:
-            self._release_pool(action['new'])
+            del self.piece_pos[action['new']['piece']]
             del self.grid[pos]
         if action['prev'] is not None:
             self.grid[pos] = dict(action['prev'])
-            self._consume_pool(pos, action['prev'])
+            self.piece_pos[action['prev']['piece']] = pos
         return pos
 
     def remaining_cells(self):
@@ -209,8 +203,8 @@ class PuzzleState:
     # ---------------- rendering ----------------
 
     def render(self):
-        obs_present = any(cell.get('name') == 'obs' for cell in self.grid.values())
-        uti_present = any(cell.get('name') == 'uti' for cell in self.grid.values())
+        obs_present = any(cell.get('piece') == 'obs' for cell in self.grid.values())
+        uti_present = any(cell.get('piece') == 'uti' for cell in self.grid.values())
 
         lines = []
 
@@ -225,7 +219,7 @@ class PuzzleState:
                 pos = (col, row)
                 try:
                     cell = self.grid[pos]
-                    is_ant = cell['name'] == 'ant'
+                    is_ant = cell['piece'] == 'ant'
                     pretend_isolated = is_ant and not obs_present
                 except KeyError:
                     cell = None
@@ -250,18 +244,18 @@ class PuzzleState:
                 pos = (col, row)
                 try:
                     cell = self.grid[pos]
-                    pretend_isolated = cell['name'] == 'ant' and not obs_present
+                    pretend_isolated = cell['piece'] == 'ant' and not obs_present
                 except KeyError:
                     cell = None
                     pretend_isolated = False
                 if not pretend_isolated and cell is not None and 'W' in cell['dirs']:
                     line += '┫'
-                elif not pretend_isolated and cell is not None and cell['name'] == 'gar' and uti_present:
+                elif not pretend_isolated and cell is not None and cell['piece'] == 'gar' and uti_present:
                     line += ' ' # Potentially-open garage
                 else:
                     line += '┃' if cell is not None else '│'
-                if cell is not None and cell['name'] is not None:
-                    line += self.grid[pos]['name']
+                if cell is not None and cell['piece'] is not None:
+                    line += self.grid[pos]['piece']
                 else:
                     line += '   '
                 if not pretend_isolated and cell is not None and 'E' in cell['dirs']:
@@ -270,7 +264,7 @@ class PuzzleState:
                     line += '┃' if cell is not None else '│'
                 try:
                     nextcell = self.grid[(col + 1, row)]
-                    next_pretend_isolated = nextcell['name'] == 'ant' and not obs_present
+                    next_pretend_isolated = nextcell['piece'] == 'ant' and not obs_present
                 except KeyError:
                     nextcell = None
                     next_pretend_isolated = False
@@ -290,11 +284,11 @@ class PuzzleState:
                 pos = (col, row)
                 try:
                     cell = self.grid[pos]
-                    pretend_isolated = cell['name'] == 'ant' and not obs_present
+                    pretend_isolated = cell['piece'] == 'ant' and not obs_present
                 except KeyError:
                     cell = None
                     pretend_isolated = False
-                if cell is not None and cell['name'] == 'ent':
+                if cell is not None and cell['piece'] == 'ent':
                     line += '┃hal┃ ' # Entrance hall atrium
                 else:
                     line += '┗' if cell is not None else '└'
@@ -316,12 +310,14 @@ class PuzzleState:
         if pos not in self.grid:
             return f"{cell_str(pos)}: empty"
         c = self.grid[pos]
+        pdef = PIECES[c['piece']]
         tag = " [FIXED]" if c['fixed'] else ""
-        nm = f" name={c['name']}" if c['name'] else ""
-        return f"{cell_str(pos)}: {c['type']} dirs={sorted(c['dirs'])}{nm}{tag}"
+        role_tag = f" <{pdef.role.value}>" if pdef.role != PieceRole.FIXED else ""
+        return (f"{cell_str(pos)}: {c['type']} dirs={sorted(c['dirs'])} "
+                f"piece={c['piece']} ({pdef.long}){role_tag}{tag}")
 
     def snapshot(self):
-        return copy.deepcopy((self.grid, self.named_pos, self.placed_unnamed, self.history))
+        return copy.deepcopy((self.grid, self.piece_pos, self.history))
 
     def restore(self, snap):
-        self.grid, self.named_pos, self.placed_unnamed, self.history = copy.deepcopy(snap)
+        self.grid, self.piece_pos, self.history = copy.deepcopy(snap)

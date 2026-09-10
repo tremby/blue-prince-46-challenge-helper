@@ -12,9 +12,10 @@ No dependencies beyond the Python 3 standard library.
 
 Arrow keys (left/right to edit, up/down for command history), Ctrl-A/E,
 Ctrl-R reverse search, and Tab-completion (command names, cell references,
-direction words, special-cell names) all work out of the box on Linux/macOS
-via the standard `readline` module -- no setup needed. Command history also
-persists across sessions in `~/.pipes_solver_history`.
+direction words, piece names — both short codes and long aliases) all work
+out of the box on Linux/macOS via the standard `readline` module -- no setup
+needed. Command history also persists across sessions in
+`~/.pipes_solver_history`.
 
 On stock Windows Python, `readline` isn't in the standard library; the script
 falls back gracefully (everything still works, you just won't get history
@@ -24,46 +25,89 @@ pyreadline3` gets you the full experience there too, if you want it.
 
 ## Files
 
-- `pipes_core.py` — grid geometry, directions, cell-type logic, the piece pool, named-cell definitions.
-- `pipes_state.py` — the mutable puzzle state: placements, undo history, pool bookkeeping, the
+- `pipes_core.py` — grid geometry, directions, cell-type logic, and the **piece registry**: every
+  one of the 45 cells is a named `PieceDef` (short code + long alias + structural type + role).
+- `pipes_state.py` — the mutable puzzle state: placements, undo history, per-piece bookkeeping, the
   complete-connection graph (matched edges), BFS/distance/component queries, ASCII rendering.
-- `pipes_constraints.py` — one checker function per named hard constraint (rm8, gal, stu, gar, pol,
-  bal, mir, boi) plus global connectivity, each returning `SAT` / `VIOLATED` / `PENDING` with a
+- `pipes_constraints.py` — one checker function per constrained piece (rm8, gal, stu, gar, pol,
+  bal, mir, boi, ...) plus global connectivity, each returning `SAT` / `VIOLATED` / `PENDING` with a
   human-readable reason.
 - `pipes_verify.py` — a backtracking solver that tries to complete the *current* partial grid into
   a fully valid solution, respecting the pool and every hard constraint.
 - `pipes_repl.py` — the interactive command line.
+
+## The piece registry
+
+Every one of the 45 cells is a distinct, named **piece**, in one of three roles:
+
+- **FIXED** (3: `org`/origin=C1, `gat`/gateway=B8, `zen`/zenith=C9) — pre-placed, permanent
+  position and orientation, not drawn from the pool. `org` and `gat` are the two walk-graph
+  entries.
+- **CONSTRAINED** (13: `rm8`, `gal`, `stu`, `gar`, `pol`, `lok`, `pmp`, `sau`, `bal`, `frz`, `mir`,
+  `obs`, `boi`) — pool pieces with a dedicated hard-constraint check in `pipes_constraints.py`.
+- **FREE** (29) — the remaining pool pieces. No constraint of their own; any legal
+  position/orientation is fine.
+
+Every piece has a unique 3-letter short code and a longer alias (e.g. `gar` / `garden`), and
+`place`/`clear` accept either, case-insensitively. **The roster in `pipes_core.py` right now is a
+placeholder** — I invented plausible names and long aliases for the 29 free pieces (and for the 3
+fixed cells, and long aliases for the 13 constrained ones, since the original spec only gave short
+codes for those) matching the puzzle's required type distribution (1 X / 8 T / 7 I / 12 L / 14 D
+pool pieces). Swap in your real roster by editing the `_FIXED` / `_CONSTRAINED` / `_FREE` lists
+near the top of `pipes_core.py` — everything downstream (state, constraints, verifier, REPL,
+completer) only depends on the shape of the `PIECES` dict, not on the specific names in it, so
+replacing that block is enough. There's a sanity assertion at import time that the roster's type
+counts still match the puzzle spec (1/8/7/12/14), so a typo there fails loudly instead of silently
+producing a broken pool.
 
 ## Commands
 
 Type `help` inside the REPL for the full list. The core ones:
 
 ```
-place <cell> <dirs> [name]     e.g. place A5 down gar
+place <cell> <dirs> <piece>    e.g. place A5 down gar
+                                e.g. place A5 down garden   (same thing -- short
+                                code or long alias, case-insensitive)
                                 e.g. place D4 N,E,S pol
-                                If <cell> already holds a (non-fixed) piece,
-                                it's REPLACED -- the old piece is returned to
-                                the pool first, so you can freely re-place a
-                                named piece elsewhere afterwards.
+                                The piece is now REQUIRED on every placement --
+                                every cell has an identity, including the free
+                                ones. Use 'pieces' to browse what's available.
+                                If <cell> already holds a piece, it's REPLACED
+                                -- the old piece is returned to the pool first.
 clear <cell>                    Remove whatever's at <cell> and return it to
-                                the pool. (C1/C9/B8 can't be cleared or
-                                replaced -- they're fixed by the puzzle.)
+                                the pool. (Fixed cells can't be cleared or
+                                replaced.)
 undo                            Reverts the last place, replace, or clear --
                                 including restoring whatever a replace/clear
                                 overwrote, in order.
 show                            ASCII-render the grid
-status                          pool counts + which named cells are placed where
+status                          pool counts by type: free remaining, constrained
+                                placed/pending
+pieces [filters...]             browse the roster -- filter by role
+                                (fixed/constrained/free), type letter (x/t/i/l/d),
+                                or placed/unplaced, in any combination.
+                                '#' marks fixed, '*' marks constrained, free
+                                pieces are unmarked.
 info <cell>
 dist <cell>                     BFS distance from C1 and from B8, on the CURRENT graph
 check                           run all hard-constraint checks now (fast, heuristic)
 verify [nodes] [seconds]        real backtracking search to try to complete the rest
 save <file> / load <file>       JSON snapshot of your placements
-cells                           list of all 13 named targets and their current position
 ```
 
 Directions accept `N,S,E,W` or `up/down/left/right` (or `U/D/L/R`), comma- or space-separated,
-e.g. `place C3 N,E` or `place C3 up right`. Naming a piece is optional — just add the name as the
-last token, e.g. `place D8 W,N rm8`.
+e.g. `place C3 N,E lnk` or `place C3 up right link`.
+
+## Performance note on `verify` and free pieces
+
+Free pieces are interchangeable — no constraint ever looks at *which* free D-cell is where, only
+that some D-cell is there. So the backtracking search in `pipes_verify.py` deliberately does **not**
+branch on free-piece identity: while searching, it only tracks "a free piece of type D goes here"
+(a placeholder), and only after a full solution's shape is found does it do one cheap pass assigning
+real, distinct free-piece ids to those placeholder cells. Branching on identity during the search
+itself would multiply the search space by roughly `9!` for no benefit, since any assignment of the
+9 free D pieces to 9 D-shaped cells is equally valid. Constrained and fixed pieces are still tracked
+by real identity throughout the search, since checks depend on exactly which one they are.
 
 ## `check` vs `verify` — read this
 

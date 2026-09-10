@@ -139,49 +139,164 @@ def orientations_for_type(ctype, allowed):
 
 
 # ---------------------------------------------------------------------------
-# Pool definition
+# Piece registry
 # ---------------------------------------------------------------------------
+#
+# Every one of the 45 cells in the finished grid is a distinct, named PIECE:
+#   - FIXED:       the 3 pre-placed cells (C1, C9, B8). Not drawn from the
+#                   pool; position and orientation are baked in.
+#   - CONSTRAINED: pool pieces with a dedicated hard-constraint rule
+#                   (rm8, gal, stu, gar, pol, lok, pmp, sau, bal, frz, mir,
+#                   obs, boi).
+#   - FREE:        the remaining pool pieces. They carry no rule of their
+#                   own -- any position/orientation is fine as long as the
+#                   general grid rules hold.
+#
+# The list below is a placeholder roster matching the puzzle's required
+# type distribution (1 X / 8 T / 7 I / 12 L / 14 D pool pieces, plus the 3
+# fixed T cells) with invented short/long names for the FREE pieces (and
+# invented long aliases + fixed-piece names, since the spec only gave short
+# codes for the CONSTRAINED ones and none for the fixed cells). Swap in your
+# real roster here -- everything downstream only depends on the PIECES dict
+# having entries with the fields below, so replacing this block is enough.
 
-POOL_TOTALS = {'X': 1, 'T': 8, 'I': 7, 'L': 12, 'D': 14}
-
-NAMED_CELLS = {
-    # name -> type
-
-    # With special constraints
-    'rm8': 'L', 'pmp': 'L', 'obs': 'L',
-    'gal': 'I', 'lok': 'I', 'bal': 'I',
-    'stu': 'D', 'gar': 'D', 'sau': 'D', 'frz': 'D', 'mir': 'D',
-    'pol': 'T', 'boi': 'T',
-
-    # Without special constraints
-    'rot': 'X',
-    'den': 'T', 'drw': 'T', 'sec': 'T', 'din': 'T', 'aqu': 'T', 'con': 'T',
-    'spa': 'I', 'rum': 'I', 'drf': 'I', 'wor': 'I',
-    'par': 'L', 'bil': 'L', 'noo': 'L', 'mus': 'L', 'tro': 'L', 'pan': 'L', 'off': 'L', 'lib': 'L', 'lab': 'L',
-    'clo': 'D', 'wal': 'D', 'att': 'D', 'sto': 'D', 'win': 'D', 'vau': 'D', 'uti': 'D', 'coa': 'D', 'mai': 'D',
-}
-
-NAMES_BY_TYPE = defaultdict(list)
-for _name, _t in NAMED_CELLS.items():
-    NAMES_BY_TYPE[_t].append(_name)
-
-FIXED_CELLS = {
-    (2, 1): { 'dirs': frozenset('WNE'), 'name': 'ent' },  # C1: left, up, right
-    (2, 9): { 'dirs': frozenset('WES'), 'name': 'ant' },  # C9: left, right, down
-    (1, 8): { 'dirs': frozenset('WNE'), 'name': 'fou' },  # B8: left, up, right
-}
-ENTRIES = [(2, 1), (1, 8)]  # C1, B8
+from enum import Enum
+from dataclasses import dataclass, field
+from typing import Optional, Tuple
 
 
-def name_position_ok(name, pos):
-    """Positional hard-constraints for special named cells."""
+class PieceRole(Enum):
+    FIXED = 'fixed'              # pre-placed, not drawn from the pool
+    CONSTRAINED = 'constrained'  # pool piece with a dedicated hard-constraint check
+    FREE = 'free'                # pool piece with no constraint of its own
+
+
+@dataclass(frozen=True)
+class PieceDef:
+    short: str                      # unique 3-letter code, e.g. 'gar'
+    long: str                       # unique longer alias for autocomplete, e.g. 'garden'
+    type: str                       # structural type: 'X' | 'T' | 'I' | 'L' | 'D'
+    role: PieceRole
+    pos: Optional[Tuple[int, int]] = None       # FIXED only: permanent position
+    dirs: Optional[frozenset] = None            # FIXED only: permanent orientation
+    entry: bool = False                         # FIXED only: is this a walk-graph entry?
+
+
+def _P(short, long, type_, role, **kw):
+    return (short, PieceDef(short=short, long=long, type=type_, role=role, **kw))
+
+
+_FIXED = [
+    _P('org', 'origin',  'T', PieceRole.FIXED, pos=(2, 1), dirs=frozenset('WNE'), entry=True),
+    _P('zen', 'zenith',  'T', PieceRole.FIXED, pos=(2, 9), dirs=frozenset('WES'), entry=False),
+    _P('gat', 'gateway', 'T', PieceRole.FIXED, pos=(1, 8), dirs=frozenset('WNE'), entry=True),
+]
+
+_CONSTRAINED = [
+    _P('rm8', 'rowturn',   'L', PieceRole.CONSTRAINED),
+    _P('pmp', 'pump',      'L', PieceRole.CONSTRAINED),
+    _P('obs', 'observer',  'L', PieceRole.CONSTRAINED),
+    _P('gal', 'gallery',   'I', PieceRole.CONSTRAINED),
+    _P('lok', 'lockpoint', 'I', PieceRole.CONSTRAINED),
+    _P('bal', 'balcony',   'I', PieceRole.CONSTRAINED),
+    _P('stu', 'stub',      'D', PieceRole.CONSTRAINED),
+    _P('gar', 'garden',    'D', PieceRole.CONSTRAINED),
+    _P('sau', 'sauna',     'D', PieceRole.CONSTRAINED),
+    _P('frz', 'freezer',   'D', PieceRole.CONSTRAINED),
+    _P('mir', 'mirror',    'D', PieceRole.CONSTRAINED),
+    _P('pol', 'pole',      'T', PieceRole.CONSTRAINED),
+    _P('boi', 'boiler',    'T', PieceRole.CONSTRAINED),
+]
+
+_FREE = [
+    # X x1
+    _P('hub', 'hubcenter', 'X', PieceRole.FREE),
+    # T x6
+    _P('trv', 'traverse', 'T', PieceRole.FREE),
+    _P('jct', 'junction', 'T', PieceRole.FREE),
+    _P('brn', 'branch',   'T', PieceRole.FREE),
+    _P('fkt', 'forktee',  'T', PieceRole.FREE),
+    _P('spl', 'splitter', 'T', PieceRole.FREE),
+    _P('ang', 'angletee', 'T', PieceRole.FREE),
+    # I x4
+    _P('thr', 'thruway',  'I', PieceRole.FREE),
+    _P('crd', 'corridor', 'I', PieceRole.FREE),
+    _P('spn', 'span',     'I', PieceRole.FREE),
+    _P('lnk', 'link',     'I', PieceRole.FREE),
+    # L x9
+    _P('elb', 'elbow',      'L', PieceRole.FREE),
+    _P('crk', 'crook',      'L', PieceRole.FREE),
+    _P('bnd', 'bendpoint',  'L', PieceRole.FREE),
+    _P('hok', 'hook',       'L', PieceRole.FREE),
+    _P('knk', 'kink',       'L', PieceRole.FREE),
+    _P('trn', 'turnstile',  'L', PieceRole.FREE),
+    _P('vee', 'veejoint',   'L', PieceRole.FREE),
+    _P('zag', 'zigzag',     'L', PieceRole.FREE),
+    _P('nub', 'nubbin',     'L', PieceRole.FREE),
+    # D x9
+    _P('cap', 'endcap',   'D', PieceRole.FREE),
+    _P('nib', 'nibend',   'D', PieceRole.FREE),
+    _P('tip', 'tiptoe',   'D', PieceRole.FREE),
+    _P('stm', 'stem',     'D', PieceRole.FREE),
+    _P('ped', 'pedestal', 'D', PieceRole.FREE),
+    _P('twg', 'twig',     'D', PieceRole.FREE),
+    _P('snb', 'snub',     'D', PieceRole.FREE),
+    _P('but', 'buttend',  'D', PieceRole.FREE),
+    _P('ndl', 'needle',   'D', PieceRole.FREE),
+]
+
+PIECES: dict = dict(_FIXED + _CONSTRAINED + _FREE)
+
+# ---- sanity checks on the roster (fail loudly at import time if inconsistent) ----
+_shorts = [s for s, _ in _FIXED + _CONSTRAINED + _FREE]
+_longs = [p.long for _, p in PIECES.items()]
+assert len(_shorts) == len(set(_shorts)), "duplicate short piece code in roster"
+assert len(_longs) == len(set(_longs)), "duplicate long piece name in roster"
+assert not (set(s.lower() for s in _shorts) & set(l.lower() for l in _longs)), \
+    "a short code collides with a long name in roster"
+
+FIXED_PIECES = {s: p for s, p in PIECES.items() if p.role == PieceRole.FIXED}
+CONSTRAINED_PIECES = {s: p for s, p in PIECES.items() if p.role == PieceRole.CONSTRAINED}
+FREE_PIECES = {s: p for s, p in PIECES.items() if p.role == PieceRole.FREE}
+POOL_PIECES = {s: p for s, p in PIECES.items() if p.role != PieceRole.FIXED}
+
+PIECES_BY_TYPE = defaultdict(list)
+for _s, _p in POOL_PIECES.items():
+    PIECES_BY_TYPE[_p.type].append(_s)
+
+POOL_TOTALS = {t: len(PIECES_BY_TYPE[t]) for t in ('X', 'T', 'I', 'L', 'D')}
+assert POOL_TOTALS == {'X': 1, 'T': 8, 'I': 7, 'L': 12, 'D': 14}, \
+    f"roster type distribution doesn't match the puzzle spec: {POOL_TOTALS}"
+
+FIXED_CELLS = {p.pos: p.dirs for p in FIXED_PIECES.values()}
+ENTRIES = [p.pos for p in FIXED_PIECES.values() if p.entry]
+
+_ALIASES = {}
+for _s, _p in PIECES.items():
+    _ALIASES[_s.lower()] = _s
+    _ALIASES[_p.long.lower()] = _s
+
+
+def resolve_piece(token):
+    """Resolve a short code or long alias (case-insensitive) to its canonical short id."""
+    key = token.strip().lower()
+    if key not in _ALIASES:
+        raise ValueError(f"Unknown piece {token!r}.")
+    return _ALIASES[key]
+
+
+ALL_PIECE_TOKENS = sorted(_ALIASES.keys())  # every short code + long alias, for completers etc.
+
+
+def name_position_ok(short, pos):
+    """Positional hard-constraints for the CONSTRAINED pieces that have one."""
     col, row = pos
-    if name == 'rm8':
+    if short == 'rm8':
         return row == 8
-    if name == 'gar':
+    if short == 'gar':
         return col == 0 and 4 <= row <= 8
-    if name == 'mir':
+    if short == 'mir':
         return (1 <= col <= 3) and (2 <= row <= 8)
-    if name == 'boi':
+    if short == 'boi':
         return row not in (1, NROWS)
     return True
