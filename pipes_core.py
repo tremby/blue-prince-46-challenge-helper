@@ -146,10 +146,19 @@ POOL_TOTALS = {'X': 1, 'T': 8, 'I': 7, 'L': 12, 'D': 14}
 
 NAMED_CELLS = {
     # name -> type
+
+    # With special constraints
     'r8t': 'L', 'pmp': 'L', 'obs': 'L',
     'gal': 'I', 'lok': 'I', 'bal': 'I',
     'stu': 'D', 'gar': 'D', 'sau': 'D', 'frz': 'D', 'mir': 'D',
     'pol': 'T', 'boi': 'T',
+
+    # Without special constraints
+    'rot': 'X',
+    'den': 'T', 'drw': 'T', 'sec': 'T', 'din': 'T', 'aqu': 'T', 'con': 'T',
+    'spa': 'I', 'rum': 'I', 'drf': 'I', 'wor': 'I',
+    'par': 'L', 'bil': 'L', 'noo': 'L', 'mus': 'L', 'tro': 'L', 'pan': 'L', 'off': 'L', 'lib': 'L', 'lab': 'L',
+    'clo': 'D', 'wal': 'D', 'att': 'D', 'sto': 'D', 'win': 'D', 'vau': 'D', 'uti': 'D', 'coa': 'D', 'mai': 'D',
 }
 
 NAMES_BY_TYPE = defaultdict(list)
@@ -157,9 +166,9 @@ for _name, _t in NAMED_CELLS.items():
     NAMES_BY_TYPE[_t].append(_name)
 
 FIXED_CELLS = {
-    (2, 1): frozenset('WNE'),   # C1: left, up, right
-    (2, 9): frozenset('WES'),   # C9: left, right, down
-    (1, 8): frozenset('WNE'),   # B8: left, up, right
+    (2, 1): { 'dirs': frozenset('WNE'), 'name': 'ent' },  # C1: left, up, right
+    (2, 9): { 'dirs': frozenset('WES'), 'name': 'ant' },  # C9: left, right, down
+    (1, 8): { 'dirs': frozenset('WNE'), 'name': 'fou' },  # B8: left, up, right
 }
 ENTRIES = [(2, 1), (1, 8)]  # C1, B8
 

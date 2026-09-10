@@ -15,8 +15,8 @@ class PuzzleState:
         self.named_pos = {}          # name -> pos
         self.placed_unnamed = {t: 0 for t in POOL_TOTALS}
         self.history = []            # stack of pos (for undo), plus a sentinel marker option
-        for pos, dirs in FIXED_CELLS.items():
-            self.grid[pos] = {'dirs': dirs, 'type': cell_type(dirs), 'name': None, 'fixed': True}
+        for pos, data in FIXED_CELLS.items():
+            self.grid[pos] = {'dirs': data['dirs'], 'type': cell_type(data['dirs']), 'name': data['name'], 'fixed': True}
 
     # ---------------- pool accounting ----------------
 
@@ -164,28 +164,108 @@ class PuzzleState:
     # ---------------- rendering ----------------
 
     def render(self):
-        GLYPH = {
-            frozenset('WNE'): '\u2534', frozenset('WES'): '\u252c', frozenset('NES'): '\u251c',
-            frozenset('WNS'): '\u2524', frozenset('WNES'): '\u253c',
-            frozenset('NS'): '\u2502', frozenset('EW'): '\u2500',
-            frozenset('NE'): '\u2514', frozenset('NW'): '\u2518',
-            frozenset('SE'): '\u250c', frozenset('SW'): '\u2510',
-            frozenset('N'): '\u2575', frozenset('S'): '\u2577',
-            frozenset('E'): '\u2576', frozenset('W'): '\u2574',
-        }
+        obs_present = any(cell.get('name') == 'obs' for cell in self.grid.values())
+        uti_present = any(cell.get('name') == 'uti' for cell in self.grid.values())
+
         lines = []
-        header = "    " + "  ".join(COLS)
-        lines.append(header)
+
+        lines.append("      " + "     ".join(COLS))
+        lines.append("                ┏━━━┓")
+        lines.append("10              ┃r46┃")
+        lines.append("                ┗━┳━┛")
+
         for row in range(NROWS, 0, -1):
-            rowcells = []
+            # Tops of boxes
+            line = ''
             for col in range(NCOLS):
                 pos = (col, row)
-                if pos in self.grid:
-                    ch = GLYPH.get(self.grid[pos]['dirs'], '?')
+                try:
+                    cell = self.grid[pos]
+                    is_ant = cell['name'] == 'ant'
+                    pretend_isolated = is_ant and not obs_present
+                except KeyError:
+                    cell = None
+                    is_ant = False
+                    pretend_isolated = False
+                line += '┏' if cell is not None else '┌'
+                line += '━' if cell is not None else '─'
+                if is_ant and not pretend_isolated:
+                    line += '┻'
+                elif not pretend_isolated and cell is not None and 'N' in cell['dirs']:
+                    line += '┻'
                 else:
-                    ch = '.'
-                rowcells.append(ch)
-            lines.append(f"{row:2d}  " + "  ".join(rowcells))
+                    line += '━' if cell is not None else '─'
+                line += '━' if cell is not None else '─'
+                line += '┓' if cell is not None else '┐'
+                line += ' '
+            lines.append(f"    " + line)
+
+            # Middles of boxes
+            line = ''
+            for col in range(NCOLS):
+                pos = (col, row)
+                try:
+                    cell = self.grid[pos]
+                    pretend_isolated = cell['name'] == 'ant' and not obs_present
+                except KeyError:
+                    cell = None
+                    pretend_isolated = False
+                if not pretend_isolated and cell is not None and 'W' in cell['dirs']:
+                    line += '┫'
+                elif not pretend_isolated and cell is not None and cell['name'] == 'gar' and uti_present:
+                    line += ' ' # Potentially-open garage
+                else:
+                    line += '┃' if cell is not None else '│'
+                if cell is not None and cell['name'] is not None:
+                    line += self.grid[pos]['name']
+                else:
+                    line += '   '
+                if not pretend_isolated and cell is not None and 'E' in cell['dirs']:
+                    line += '┣'
+                else:
+                    line += '┃' if cell is not None else '│'
+                try:
+                    nextcell = self.grid[(col + 1, row)]
+                    next_pretend_isolated = nextcell['name'] == 'ant' and not obs_present
+                except KeyError:
+                    nextcell = None
+                    next_pretend_isolated = False
+                if cell is not None and nextcell is not None and not pretend_isolated and not next_pretend_isolated and 'E' in cell['dirs'] and 'W' in nextcell['dirs']:
+                    line += '━'
+                elif cell is not None and not pretend_isolated and 'E' in cell['dirs']:
+                    line += '╸'
+                elif nextcell is not None and not next_pretend_isolated and 'W' in nextcell['dirs']:
+                    line += '╺'
+                else:
+                    line += ' '
+            lines.append(f"{row:2d}  " + line)
+
+            # Bottoms of boxes
+            line = ''
+            for col in range(NCOLS):
+                pos = (col, row)
+                try:
+                    cell = self.grid[pos]
+                    pretend_isolated = cell['name'] == 'ant' and not obs_present
+                except KeyError:
+                    cell = None
+                    pretend_isolated = False
+                if cell is not None and cell['name'] == 'ent':
+                    line += '┃hal┃ ' # Entrance hall atrium
+                else:
+                    line += '┗' if cell is not None else '└'
+                    line += '━' if cell is not None else '─'
+                    if not pretend_isolated and cell is not None and 'S' in cell['dirs']:
+                        line += '┳' if cell is not None else '┬'
+                    else:
+                        line += '━' if cell is not None else '─'
+                    line += '━' if cell is not None else '─'
+                    line += '┛' if cell is not None else '┘'
+                    line += ' '
+            lines.append(f"    " + line)
+
+        lines.append("                ┗━ ━┛")
+        lines.append("      " + "     ".join(COLS))
         return "\n".join(lines)
 
     def cell_info(self, pos):

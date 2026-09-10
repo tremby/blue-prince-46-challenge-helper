@@ -5,10 +5,13 @@ import shlex
 from pipes_core import (
     parse_cell, cell_str, parse_dirs, cell_type, all_cells, FIXED_CELLS,
     ENTRIES, NAMED_CELLS, COLS,
+    NAMES_BY_TYPE,
 )
 from pipes_state import PuzzleState
 from pipes_constraints import run_all_checks
 from pipes_verify import verify
+import textwrap
+from itertools import zip_longest
 
 HELP = """
 Commands:
@@ -70,7 +73,16 @@ def cmd_undo(state, args):
 
 
 def cmd_show(state, args):
-    print(state.render())
+    grid_lines = state.render().split("\n")
+
+    status_lines = []
+    for t in ['X', 'T', 'I', 'L', 'D']:
+        status_lines.append(f"\"{t}\" remaining:")
+        status_lines += textwrap.wrap(", ".join([n for n in NAMES_BY_TYPE[t] if n not in state.named_pos]), width=16)
+        status_lines.append("")
+
+    for (grid, status) in zip_longest(grid_lines, ([""] * 5) + status_lines):
+        print(f"{grid: <36}{status or ""}")
 
 
 def cmd_status(state, args):
@@ -201,7 +213,6 @@ DISPATCH = {
 def main():
     state = PuzzleState()
     print("Pipes puzzle solver. Type 'help' for commands.")
-    print(state.render())
     while True:
         try:
             line = input("\n> ").strip()
