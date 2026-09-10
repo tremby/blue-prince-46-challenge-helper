@@ -84,43 +84,42 @@ def check_rm8(state):
         return 'PENDING', "rm8 not placed yet."
     pos = state.named_pos['rm8']
     dirs = state.grid[pos]['dirs']
-    d1, d2 = sorted(dirs)
-    # figure out required entry-direction for this orientation: the direction x
-    # such that CW[x] == other direction.
-    required_entry_dir = None
-    for a, b in ((d1, d2), (d2, d1)):
-        if CW[a] == b:
-            required_entry_dir = a
-            other_dir = b
-    if required_entry_dir is None:
-        return 'VIOLATED', f"rm8 orientation {sorted(dirs)} is internally inconsistent (not adjacent pair?)."
+    if len(dirs) != 2 or dirs in (frozenset('NS'), frozenset('EW')):
+        return 'VIOLATED', f"rm8 orientation {sorted(dirs)} is not a valid adjacent (L) pair."
 
-    # distance from nearest entry, excluding rm8 itself as an intermediate node for others,
-    # but we need rm8's own distance & its neighbors' distances.
-    dist = state.bfs_from(_entry_positions())
-    if pos not in dist:
-        return 'PENDING', "rm8 not yet connected to any entry by complete connections."
-    rdist = dist[pos]
-    matched_dirs = []
+    # For each of rm8's two connections independently: does it lead, via a complete
+    # connection and then some path NOT passing back through rm8, to *some* entry?
+    # (Not necessarily the shortest path -- any path counts.)
+    dist_excluding_rm8 = state.bfs_from(_entry_positions(), blocked={pos})
+    reachable_via = {}
     for d in dirs:
         nb = neighbor(pos, d)
-        if nb is not None and nb in state.grid and OPPOSITE[d] in state.grid[nb]['dirs']:
-            matched_dirs.append(d)
-    # which matched neighbor(s) are "on a shortest path" into rm8 (dist[nb] == rdist-1)?
-    shortest_in = [d for d in matched_dirs if neighbor(pos, d) in dist and dist[neighbor(pos, d)] == rdist - 1]
-    if len(shortest_in) == 0:
-        return 'PENDING', "rm8 connected but no shortest-path parent identified yet (graph incomplete)."
-    if len(shortest_in) > 1:
-        return 'VIOLATED', (f"rm8 at {cell_str(pos)} is reachable via BOTH its connections at the same "
-                             f"minimal distance ({sorted(shortest_in)}) -- the 'first entry direction' is "
-                             f"ambiguous, which violates the rotate-CW rule.")
-    entered_via = shortest_in[0]
-    if entered_via == required_entry_dir:
-        return 'SAT', (f"rm8 at {cell_str(pos)}: orientation {sorted(dirs)}, first entered via "
-                        f"{entered_via} (correct; CW({entered_via})={CW[entered_via]}={other_dir}).")
+        matched = (nb is not None and nb in state.grid and OPPOSITE[d] in state.grid[nb]['dirs'])
+        reachable_via[d] = bool(matched and nb in dist_excluding_rm8)
+
+    sides = [d for d, ok in reachable_via.items() if ok]
+
+    if len(sides) == 0:
+        if state.remaining_cells():
+            return 'PENDING', "Neither of rm8's connections leads to an entry yet (graph incomplete)."
+        return 'VIOLATED', f"rm8 at {cell_str(pos)} has no path to any entry through either connection."
+
+    if len(sides) == 2:
+        return 'SAT', (f"rm8 at {cell_str(pos)}: BOTH connections ({sorted(dirs)}) independently lead "
+                        f"to an entry, so there is more than one way to reach it -- the rotate-CW rule "
+                        f"is not binding in this case.")
+
+    entry_dir = sides[0]                  # the LOCAL DOOR (compass side) used on the one available path
+    other_dir = next(iter(dirs - {entry_dir}))
+    travel_dir = OPPOSITE[entry_dir]      # the direction of travel/heading when walking in through that door
+    required_other = CW[travel_dir]       # rotate the heading 90 deg clockwise
+    if other_dir == required_other:
+        return 'SAT', (f"rm8 at {cell_str(pos)}: only path in is via door {entry_dir} (heading {travel_dir}); "
+                        f"CW({travel_dir})={required_other} matches its other connection.")
     else:
-        return 'VIOLATED', (f"rm8 at {cell_str(pos)}: orientation {sorted(dirs)} requires first entry "
-                             f"via {required_entry_dir}, but shortest-path entry is via {entered_via}.")
+        return 'VIOLATED', (f"rm8 at {cell_str(pos)}: only path in is via door {entry_dir} (heading "
+                             f"{travel_dir}); CW({travel_dir})={required_other}, but its other connection "
+                             f"is {other_dir}.")
 
 
 def _reachable_avoiding(state, target, avoid_names):

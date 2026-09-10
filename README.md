@@ -84,14 +84,16 @@ last token, e.g. `place D8 W,N rm8`.
 A few of the rules required picking a concrete interpretation; documented here so you can push
 back if I read something differently than you intended:
 
-- **rm8's rotate-CW rule**: I compute the shortest-path distance from the entries to rm8 and look
-  at which of its two connections is the one used to reach it at that minimal distance (its
-  "first-entry" direction). If **both** of rm8's connections tie for shortest-path parent (i.e. it
-  sits on a cycle reachable equally fast from both sides), I flag that as a `VIOLATED` case, since
-  the "direction you first entered from" is then ambiguous and can't satisfy the rule for both
-  directions simultaneously (only one orientation-direction pairing can ever satisfy the CW
-  rotation identity). If you want ties treated more leniently, that's a one-line change in
-  `check_rm8`.
+- **rm8's rotate-CW rule**: for each of rm8's two connections independently, I check whether it leads
+  (via a complete connection, and then any path at all -- not necessarily the shortest -- that doesn't
+  pass back through rm8 itself) to *some* entry. If **only one** of the two connections has such a
+  path, that one is "the" entry side, and the rule is enforced: the direction of travel when walking
+  in through that door (i.e. the opposite of the door's own compass label), rotated 90° clockwise,
+  must equal rm8's other connection. If **both** connections independently reach an entry (rm8 sits
+  on a loop/bridge between two entry-connected paths), the rule isn't binding -- there's more than
+  one way to first arrive, so no single orientation is forced. If **neither** connection reaches an
+  entry yet, the result is `PENDING` until the board is more complete (or `VIOLATED` once the grid is
+  full and it's still disconnected -- that's really the general connectivity constraint kicking in).
 - **"Reachable without passing through X"** (gal/rm8, pol/lok/pmp/sau): implemented exactly as you
   specified — BFS from either entry with the named cell(s) removed as a node from the graph
   entirely (can't be an intermediate hop, but can still be an endpoint itself elsewhere).
