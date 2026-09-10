@@ -27,7 +27,16 @@ Type `help` inside the REPL for the full list. The core ones:
 ```
 place <cell> <dirs> [name]     e.g. place A5 down gar
                                 e.g. place D4 N,E,S pol
-undo
+                                If <cell> already holds a (non-fixed) piece,
+                                it's REPLACED -- the old piece is returned to
+                                the pool first, so you can freely re-place a
+                                named piece elsewhere afterwards.
+clear <cell>                    Remove whatever's at <cell> and return it to
+                                the pool. (C1/C9/B8 can't be cleared or
+                                replaced -- they're fixed by the puzzle.)
+undo                            Reverts the last place, replace, or clear --
+                                including restoring whatever a replace/clear
+                                overwrote, in order.
 show                            ASCII-render the grid
 status                          pool counts + which named cells are placed where
 info <cell>

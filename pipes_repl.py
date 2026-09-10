@@ -21,9 +21,17 @@ Commands:
                                 Optional [name] tags it as a special cell
                                 (r8t, gal, stu, gar, pol, lok, pmp, sau, bal,
                                  frz, mir, obs, boi).
+                                If <cell> is already occupied (and not one of
+                                the fixed cells C1/C9/B8), it is REPLACED: the
+                                old occupant is returned to the pool first.
                                 Example: place A5 down gar
                                 Example: place D4 N,E,S pol
-  undo                          Undo the last placement.
+                                Example: place A5 up        (replaces gar with
+                                                              a plain L, gar
+                                                              goes back to pool)
+  clear <cell>                  Remove whatever is placed at <cell> and return
+                                it to the pool (fixed cells can't be cleared).
+  undo                          Undo the last placement, replacement, or clear.
   show                          Print the grid.
   status                        Show pool counts / named cell placements.
   info <cell>                   Show info about one cell.
@@ -61,17 +69,34 @@ def cmd_place(state, args):
         name = dir_tokens[-1].lower()
         dir_tokens = dir_tokens[:-1]
     dirs = parse_dirs(" ".join(dir_tokens))
-    state.place(pos, dirs, name)
+    prev = state.place(pos, dirs, name)
     ct = cell_type(dirs)
     tag = f" named '{name}'" if name else ""
-    print(f"Placed {cell_str(pos)} as {ct} {sorted(dirs)}{tag}.")
+    if prev is not None:
+        prev_tag = f" (named '{prev['name']}')" if prev['name'] else ""
+        print(f"Replaced {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])}{prev_tag}, "
+              f"now {ct} {sorted(dirs)}{tag}. Old piece returned to the pool.")
+    else:
+        print(f"Placed {cell_str(pos)} as {ct} {sorted(dirs)}{tag}.")
+
+    cmd_show(state, [])
+
+
+def cmd_clear(state, args):
+    if not args:
+        print("Usage: clear <cell>")
+        return
+    pos = parse_cell(args[0])
+    prev = state.clear(pos)
+    tag = f" (named '{prev['name']}')" if prev['name'] else ""
+    print(f"Cleared {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])}{tag}. Returned to the pool.")
 
     cmd_show(state, [])
 
 
 def cmd_undo(state, args):
     pos = state.undo()
-    print(f"Undid placement at {cell_str(pos)}.")
+    print(f"Undid last change at {cell_str(pos)}.")
 
     cmd_show(state, [])
 
@@ -159,11 +184,10 @@ def cmd_cells(state, args):
 
 
 def serialize(state):
-    data = {
-        'placed': []
-    }
-    for pos in state.history:
-        c = state.grid[pos]
+    data = {'placed': []}
+    for pos, c in state.grid.items():
+        if c['fixed']:
+            continue
         data['placed'].append({
             'pos': cell_str(pos),
             'dirs': sorted(c['dirs']),
@@ -203,6 +227,7 @@ def cmd_load(state, args):
 
 DISPATCH = {
     'place': cmd_place, 'p': cmd_place,
+    'clear': cmd_clear, 'x': cmd_clear,
     'undo': cmd_undo, 'u': cmd_undo,
     'show': cmd_show, 's': cmd_show,
     'status': cmd_status, 'st': cmd_status,

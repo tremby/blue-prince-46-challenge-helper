@@ -14,7 +14,10 @@ class PuzzleState:
         self.grid = {}
         self.named_pos = {}          # name -> pos
         self.placed_unnamed = {t: 0 for t in POOL_TOTALS}
-        self.history = []            # stack of pos (for undo), plus a sentinel marker option
+        # history is a stack of actions: {'pos': pos, 'prev': entry_or_None, 'new': entry_or_None}
+        # 'prev' is the cell entry that occupied pos before this action (None if it was empty).
+        # 'new' is the cell entry that occupies pos after this action (None if this action cleared it).
+        self.history = []
         for pos, data in FIXED_CELLS.items():
             self.grid[pos] = {'dirs': data['dirs'], 'type': cell_type(data['dirs']), 'name': data['name'], 'fixed': True}
 
@@ -46,47 +49,89 @@ class PuzzleState:
     def is_filled(self, pos):
         return pos in self.grid
 
-    def place(self, pos, dirs, name=None):
-        """Attempt a placement. Raises ValueError on any violation. Returns nothing."""
-        if pos in self.grid:
-            raise ValueError(f"{cell_str(pos)} is already filled "
-                              f"({'fixed' if self.grid[pos]['fixed'] else self.grid[pos]['type']}).")
-        allowed = allowed_dirs(pos)
-        if not dirs <= allowed:
-            bad = dirs - allowed
-            raise ValueError(f"{cell_str(pos)}: direction(s) {sorted(bad)} would point off the "
-                              f"grid (allowed here: {sorted(allowed)}).")
-        ctype = cell_type(dirs)  # raises if invalid size
-        if name is not None:
-            if name not in NAMED_CELLS:
-                raise ValueError(f"Unknown named cell {name!r}.")
-            if NAMED_CELLS[name] != ctype:
-                raise ValueError(f"{name!r} must be a {NAMED_CELLS[name]} cell, not {ctype}.")
-            if name in self.named_pos:
-                raise ValueError(f"{name!r} has already been placed at {cell_str(self.named_pos[name])}.")
-            if not name_position_ok(name, pos):
-                raise ValueError(f"{name!r} is not allowed at position {cell_str(pos)} "
-                                  f"(positional constraint).")
+    def _consume_pool(self, pos, entry):
+        if entry['name'] is not None:
+            self.named_pos[entry['name']] = pos
         else:
-            if self.unnamed_remaining(ctype) <= 0:
-                raise ValueError(f"No unnamed {ctype} cells remaining in the pool.")
+            self.placed_unnamed[entry['type']] += 1
 
-        self.grid[pos] = {'dirs': dirs, 'type': ctype, 'name': name, 'fixed': False}
-        if name is not None:
-            self.named_pos[name] = pos
-        else:
-            self.placed_unnamed[ctype] += 1
-        self.history.append(pos)
-
-    def undo(self):
-        if not self.history:
-            raise ValueError("Nothing to undo.")
-        pos = self.history.pop()
-        entry = self.grid.pop(pos)
+    def _release_pool(self, entry):
         if entry['name'] is not None:
             del self.named_pos[entry['name']]
         else:
             self.placed_unnamed[entry['type']] -= 1
+
+    def place(self, pos, dirs, name=None):
+        """Attempt a placement. If `pos` already holds a (non-fixed) cell, it is
+        replaced -- the old occupant is returned to the pool first. Raises
+        ValueError on any violation, leaving state unchanged on failure.
+        Returns the displaced entry (dict) if this was a replacement, else None."""
+        if pos in self.grid and self.grid[pos]['fixed']:
+            raise ValueError(f"{cell_str(pos)} is a fixed cell and cannot be replaced.")
+
+        prev_copy = None
+        if pos in self.grid:
+            prev_copy = dict(self.grid[pos])
+            self._release_pool(prev_copy)
+            del self.grid[pos]
+
+        try:
+            allowed = allowed_dirs(pos)
+            if not dirs <= allowed:
+                bad = dirs - allowed
+                raise ValueError(f"{cell_str(pos)}: direction(s) {sorted(bad)} would point off the "
+                                  f"grid (allowed here: {sorted(allowed)}).")
+            ctype = cell_type(dirs)  # raises if invalid size
+            if name is not None:
+                if name not in NAMED_CELLS:
+                    raise ValueError(f"Unknown named cell {name!r}.")
+                if NAMED_CELLS[name] != ctype:
+                    raise ValueError(f"{name!r} must be a {NAMED_CELLS[name]} cell, not {ctype}.")
+                if name in self.named_pos:
+                    raise ValueError(f"{name!r} has already been placed at {cell_str(self.named_pos[name])}.")
+                if not name_position_ok(name, pos):
+                    raise ValueError(f"{name!r} is not allowed at position {cell_str(pos)} "
+                                      f"(positional constraint).")
+            else:
+                if self.unnamed_remaining(ctype) <= 0:
+                    raise ValueError(f"No unnamed {ctype} cells remaining in the pool.")
+        except ValueError:
+            # roll back the release of the previous occupant so failure is a no-op
+            if prev_copy is not None:
+                self.grid[pos] = prev_copy
+                self._consume_pool(pos, prev_copy)
+            raise
+
+        new_entry = {'dirs': dirs, 'type': ctype, 'name': name, 'fixed': False}
+        self.grid[pos] = new_entry
+        self._consume_pool(pos, new_entry)
+        self.history.append({'pos': pos, 'prev': prev_copy, 'new': dict(new_entry)})
+        return prev_copy
+
+    def clear(self, pos):
+        """Remove whatever is placed at `pos`, returning it to the pool. Raises
+        ValueError if the cell is empty or fixed. Returns the removed entry."""
+        if pos not in self.grid:
+            raise ValueError(f"{cell_str(pos)} is already empty.")
+        if self.grid[pos]['fixed']:
+            raise ValueError(f"{cell_str(pos)} is a fixed cell and cannot be cleared.")
+        prev_copy = dict(self.grid[pos])
+        self._release_pool(prev_copy)
+        del self.grid[pos]
+        self.history.append({'pos': pos, 'prev': prev_copy, 'new': None})
+        return prev_copy
+
+    def undo(self):
+        if not self.history:
+            raise ValueError("Nothing to undo.")
+        action = self.history.pop()
+        pos = action['pos']
+        if action['new'] is not None:
+            self._release_pool(action['new'])
+            del self.grid[pos]
+        if action['prev'] is not None:
+            self.grid[pos] = dict(action['prev'])
+            self._consume_pool(pos, action['prev'])
         return pos
 
     def remaining_cells(self):
