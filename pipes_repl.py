@@ -134,8 +134,8 @@ def cmd_show(state, args):
         status_lines += textwrap.wrap(", ".join([n for n in NAMES_BY_TYPE[t] if n not in state.named_pos]), width=16)
         status_lines.append("")
 
-    for (grid, status) in zip_longest(grid_lines, ([""] * 5) + status_lines):
-        print(f"{grid: <36}{status or ""}")
+    for (grid, status) in zip_longest(grid_lines, ([""] * 4) + status_lines):
+        print(f"{grid: <34}{status or ""}")
 
 
 def cmd_status(state, args):

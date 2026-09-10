@@ -214,10 +214,9 @@ class PuzzleState:
 
         lines = []
 
-        lines.append("      " + "     ".join(COLS))
-        lines.append("                ┏━━━┓")
-        lines.append("10              ┃r46┃")
-        lines.append("                ┗━┳━┛")
+        lines.append("               ┏━━━┓")
+        lines.append("10             ┃r46┃")
+        lines.append("               ┗━┳━┛")
 
         for row in range(NROWS, 0, -1):
             # Tops of boxes
@@ -243,7 +242,7 @@ class PuzzleState:
                 line += '━' if cell is not None else '─'
                 line += '┓' if cell is not None else '┐'
                 line += ' '
-            lines.append(f"    " + line)
+            lines.append(f"   " + line)
 
             # Middles of boxes
             line = ''
@@ -283,7 +282,7 @@ class PuzzleState:
                     line += '╺'
                 else:
                     line += ' '
-            lines.append(f"{row:2d}  " + line)
+            lines.append(f"{row:2d} " + line)
 
             # Bottoms of boxes
             line = ''
@@ -307,10 +306,10 @@ class PuzzleState:
                     line += '━' if cell is not None else '─'
                     line += '┛' if cell is not None else '┘'
                     line += ' '
-            lines.append(f"    " + line)
+            lines.append(f"   " + line)
 
-        lines.append("                ┗━ ━┛")
-        lines.append("      " + "     ".join(COLS))
+        lines.append("               ┗━ ━┛")
+        lines.append("     " + "     ".join(COLS))
         return "\n".join(lines)
 
     def cell_info(self, pos):
