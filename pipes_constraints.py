@@ -79,10 +79,10 @@ def check_connectivity(state, full=False):
     return status, "; ".join(msgs)
 
 
-def check_r8t(state):
-    if 'r8t' not in state.named_pos:
-        return 'PENDING', "r8t not placed yet."
-    pos = state.named_pos['r8t']
+def check_rm8(state):
+    if 'rm8' not in state.named_pos:
+        return 'PENDING', "rm8 not placed yet."
+    pos = state.named_pos['rm8']
     dirs = state.grid[pos]['dirs']
     d1, d2 = sorted(dirs)
     # figure out required entry-direction for this orientation: the direction x
@@ -93,33 +93,33 @@ def check_r8t(state):
             required_entry_dir = a
             other_dir = b
     if required_entry_dir is None:
-        return 'VIOLATED', f"r8t orientation {sorted(dirs)} is internally inconsistent (not adjacent pair?)."
+        return 'VIOLATED', f"rm8 orientation {sorted(dirs)} is internally inconsistent (not adjacent pair?)."
 
-    # distance from nearest entry, excluding r8t itself as an intermediate node for others,
-    # but we need r8t's own distance & its neighbors' distances.
+    # distance from nearest entry, excluding rm8 itself as an intermediate node for others,
+    # but we need rm8's own distance & its neighbors' distances.
     dist = state.bfs_from(_entry_positions())
     if pos not in dist:
-        return 'PENDING', "r8t not yet connected to any entry by complete connections."
+        return 'PENDING', "rm8 not yet connected to any entry by complete connections."
     rdist = dist[pos]
     matched_dirs = []
     for d in dirs:
         nb = neighbor(pos, d)
         if nb is not None and nb in state.grid and OPPOSITE[d] in state.grid[nb]['dirs']:
             matched_dirs.append(d)
-    # which matched neighbor(s) are "on a shortest path" into r8t (dist[nb] == rdist-1)?
+    # which matched neighbor(s) are "on a shortest path" into rm8 (dist[nb] == rdist-1)?
     shortest_in = [d for d in matched_dirs if neighbor(pos, d) in dist and dist[neighbor(pos, d)] == rdist - 1]
     if len(shortest_in) == 0:
-        return 'PENDING', "r8t connected but no shortest-path parent identified yet (graph incomplete)."
+        return 'PENDING', "rm8 connected but no shortest-path parent identified yet (graph incomplete)."
     if len(shortest_in) > 1:
-        return 'VIOLATED', (f"r8t at {cell_str(pos)} is reachable via BOTH its connections at the same "
+        return 'VIOLATED', (f"rm8 at {cell_str(pos)} is reachable via BOTH its connections at the same "
                              f"minimal distance ({sorted(shortest_in)}) -- the 'first entry direction' is "
                              f"ambiguous, which violates the rotate-CW rule.")
     entered_via = shortest_in[0]
     if entered_via == required_entry_dir:
-        return 'SAT', (f"r8t at {cell_str(pos)}: orientation {sorted(dirs)}, first entered via "
+        return 'SAT', (f"rm8 at {cell_str(pos)}: orientation {sorted(dirs)}, first entered via "
                         f"{entered_via} (correct; CW({entered_via})={CW[entered_via]}={other_dir}).")
     else:
-        return 'VIOLATED', (f"r8t at {cell_str(pos)}: orientation {sorted(dirs)} requires first entry "
+        return 'VIOLATED', (f"rm8 at {cell_str(pos)}: orientation {sorted(dirs)} requires first entry "
                              f"via {required_entry_dir}, but shortest-path entry is via {entered_via}.")
 
 
@@ -133,18 +133,18 @@ def check_gal(state):
     if 'gal' not in state.named_pos:
         return 'PENDING', "gal not placed yet."
     pos = state.named_pos['gal']
-    if 'r8t' not in state.named_pos:
+    if 'rm8' not in state.named_pos:
         # can't yet prove avoidance is even meaningful, but if gal is already
-        # reachable with nothing blocked, and r8t isn't placed, it's provisionally fine.
+        # reachable with nothing blocked, and rm8 isn't placed, it's provisionally fine.
         dist = state.bfs_from(_entry_positions())
         if pos in dist:
-            return 'PENDING', "gal currently reachable from an entry; r8t not placed yet to fully confirm avoidance."
+            return 'PENDING', "gal currently reachable from an entry; rm8 not placed yet to fully confirm avoidance."
         return 'PENDING', "gal not yet connected to an entry."
-    ok = _reachable_avoiding(state, pos, ['r8t'])
+    ok = _reachable_avoiding(state, pos, ['rm8'])
     if ok:
-        return 'SAT', f"gal at {cell_str(pos)} is reachable from an entry without passing through r8t."
+        return 'SAT', f"gal at {cell_str(pos)} is reachable from an entry without passing through rm8."
     return 'PENDING' if state.remaining_cells() else 'VIOLATED', \
-        f"gal at {cell_str(pos)} is NOT currently reachable from an entry avoiding r8t."
+        f"gal at {cell_str(pos)} is NOT currently reachable from an entry avoiding rm8."
 
 
 def check_stu(state):
@@ -240,7 +240,7 @@ def check_boi(state):
 
 ALL_CHECKS = [
     ('connectivity', check_connectivity),
-    ('r8t', check_r8t),
+    ('rm8', check_rm8),
     ('gal', check_gal),
     ('stu', check_stu),
     ('gar', check_gar),

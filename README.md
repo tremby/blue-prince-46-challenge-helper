@@ -13,7 +13,7 @@ No dependencies beyond the Python 3 standard library.
 - `pipes_core.py` — grid geometry, directions, cell-type logic, the piece pool, named-cell definitions.
 - `pipes_state.py` — the mutable puzzle state: placements, undo history, pool bookkeeping, the
   complete-connection graph (matched edges), BFS/distance/component queries, ASCII rendering.
-- `pipes_constraints.py` — one checker function per named hard constraint (r8t, gal, stu, gar, pol,
+- `pipes_constraints.py` — one checker function per named hard constraint (rm8, gal, stu, gar, pol,
   bal, mir, boi) plus global connectivity, each returning `SAT` / `VIOLATED` / `PENDING` with a
   human-readable reason.
 - `pipes_verify.py` — a backtracking solver that tries to complete the *current* partial grid into
@@ -49,7 +49,7 @@ cells                           list of all 13 named targets and their current p
 
 Directions accept `N,S,E,W` or `up/down/left/right` (or `U/D/L/R`), comma- or space-separated,
 e.g. `place C3 N,E` or `place C3 up right`. Naming a piece is optional — just add the name as the
-last token, e.g. `place D8 W,N r8t`.
+last token, e.g. `place D8 W,N rm8`.
 
 ## `check` vs `verify` — read this
 
@@ -84,15 +84,15 @@ last token, e.g. `place D8 W,N r8t`.
 A few of the rules required picking a concrete interpretation; documented here so you can push
 back if I read something differently than you intended:
 
-- **r8t's rotate-CW rule**: I compute the shortest-path distance from the entries to r8t and look
+- **rm8's rotate-CW rule**: I compute the shortest-path distance from the entries to rm8 and look
   at which of its two connections is the one used to reach it at that minimal distance (its
-  "first-entry" direction). If **both** of r8t's connections tie for shortest-path parent (i.e. it
+  "first-entry" direction). If **both** of rm8's connections tie for shortest-path parent (i.e. it
   sits on a cycle reachable equally fast from both sides), I flag that as a `VIOLATED` case, since
   the "direction you first entered from" is then ambiguous and can't satisfy the rule for both
   directions simultaneously (only one orientation-direction pairing can ever satisfy the CW
   rotation identity). If you want ties treated more leniently, that's a one-line change in
-  `check_r8t`.
-- **"Reachable without passing through X"** (gal/r8t, pol/lok/pmp/sau): implemented exactly as you
+  `check_rm8`.
+- **"Reachable without passing through X"** (gal/rm8, pol/lok/pmp/sau): implemented exactly as you
   specified — BFS from either entry with the named cell(s) removed as a node from the graph
   entirely (can't be an intermediate hop, but can still be an endpoint itself elsewhere).
 - **boi's arrival rule**: checked as an existence condition — at least one of the two *allowed*

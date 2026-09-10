@@ -148,7 +148,7 @@ NAMED_CELLS = {
     # name -> type
 
     # With special constraints
-    'r8t': 'L', 'pmp': 'L', 'obs': 'L',
+    'rm8': 'L', 'pmp': 'L', 'obs': 'L',
     'gal': 'I', 'lok': 'I', 'bal': 'I',
     'stu': 'D', 'gar': 'D', 'sau': 'D', 'frz': 'D', 'mir': 'D',
     'pol': 'T', 'boi': 'T',
@@ -176,7 +176,7 @@ ENTRIES = [(2, 1), (1, 8)]  # C1, B8
 def name_position_ok(name, pos):
     """Positional hard-constraints for special named cells."""
     col, row = pos
-    if name == 'r8t':
+    if name == 'rm8':
         return row == 8
     if name == 'gar':
         return col == 0 and 4 <= row <= 8

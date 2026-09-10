@@ -19,7 +19,7 @@ Commands:
                                 (aliases up/down/left/right/U/D/L/R also work,
                                 comma or space separated, e.g. "N,E" or "up right").
                                 Optional [name] tags it as a special cell
-                                (r8t, gal, stu, gar, pol, lok, pmp, sau, bal,
+                                (rm8, gal, stu, gar, pol, lok, pmp, sau, bal,
                                  frz, mir, obs, boi).
                                 If <cell> is already occupied (and not one of
                                 the fixed cells C1/C9/B8), it is REPLACED: the
