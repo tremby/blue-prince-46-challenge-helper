@@ -40,8 +40,8 @@ pyreadline3` gets you the full experience there too, if you want it.
 
 Every one of the 45 cells is a distinct, named **piece**, in one of three roles:
 
-- **FIXED** (3: `org`/origin=C1, `gat`/gateway=B8, `zen`/zenith=C9) — pre-placed, permanent
-  position and orientation, not drawn from the pool. `org` and `gat` are the two walk-graph
+- **FIXED** (3: `ent`/entrance-hall=C1, `fou`/foundation=B8, `ant`/antechamber=C9) — pre-placed, permanent
+  position and orientation, not drawn from the pool. `ent` and `fou` are the two walk-graph
   entries.
 - **CONSTRAINED** (13: `rm8`, `gal`, `stu`, `gar`, `pol`, `lok`, `pmp`, `sau`, `bal`, `frz`, `mir`,
   `obs`, `boi`) — pool pieces with a dedicated hard-constraint check in `pipes_constraints.py`.
