@@ -78,9 +78,15 @@ Commands:
   verify [nodes] [seconds]      Run a real backtracking search to see if the
                                 CURRENT partial grid can be completed into a
                                 full legal solution. Defaults: 200000 nodes,
-                                20 seconds. Reports SAT (shows a witness),
-                                UNSAT (provably impossible), or UNKNOWN
-                                (budget ran out first).
+                                20 seconds. Reports SAT (with a step-by-step
+                                list of place commands to reach it, ordered
+                                outward from the entries), UNSAT (provably
+                                impossible), or UNKNOWN (budget ran out first).
+  apply                          Commit the step list from the last successful
+                                'verify' straight to the grid. Invalidated by
+                                any place/clear/undo done since -- run
+                                'verify' again first if you've changed
+                                anything.
   save <file>                   Save current state to a JSON file.
   load <file>                   Load state from a JSON file.
   help                          Show this text.
@@ -239,17 +245,65 @@ def cmd_verify(state, args):
     print(f"Result: {res.result}  (nodes explored: {res.nodes}, time: {res.elapsed:.2f}s)")
     if res.note:
         print(res.note)
-    if res.result == 'SAT':
-        tmp = PuzzleState.__new__(PuzzleState)
-        tmp.grid = res.assignment
-        tmp.piece_pos = {c['piece']: pos for pos, c in res.assignment.items()}
-        tmp.history = []
+    if res.result != 'SAT':
+        return
+
+    tmp = PuzzleState.__new__(PuzzleState)
+    tmp.grid = res.assignment
+    tmp.piece_pos = {c['piece']: pos for pos, c in res.assignment.items()}
+    tmp.history = []
+    tmp.pending_plan = None
+    print()
+    print(tmp.render())
+    print()
+    print("Full-grid constraint check on this witness solution:")
+    for name, status, msg in run_all_checks(tmp, full=True):
+        print(f"  [{status:9s}] {name:12s} {msg}")
+
+    new_cells = [pos for pos in res.assignment if pos not in state.grid]
+    if not new_cells:
         print()
-        print(tmp.render())
-        print()
-        print("Full-grid constraint check on this witness solution:")
-        for name, status, msg in run_all_checks(tmp, full=True):
-            print(f"  [{status:9s}] {name:12s} {msg}")
+        print("The current grid IS already the full solution -- nothing left to place.")
+        return
+
+    # order the steps outward from the entries, so applying them one at a time
+    # reads like the "solve outward" workflow rather than an arbitrary dump.
+    dist = tmp.bfs_from(ENTRIES)
+    new_cells.sort(key=lambda pos: (dist.get(pos, 10**6), cell_str(pos)))
+
+    steps = []
+    for pos in new_cells:
+        c = res.assignment[pos]
+        steps.append({'pos': pos, 'dirs': c['dirs'], 'piece': c['piece']})
+    state.pending_plan = steps
+
+    print()
+    print(f"To reach this solution from the CURRENT grid, place these {len(steps)} piece(s), "
+          f"in this order (outward from the entries):")
+    for i, st in enumerate(steps, 1):
+        dirs_str = ",".join(sorted(st['dirs']))
+        pdef = PIECES[st['piece']]
+        print(f"  {i:2d}. place {cell_str(st['pos']):3s} {dirs_str:5s} {st['piece']}   ({pdef.long}, {pdef.type})")
+    print()
+    print("Type 'apply' to commit all of these to the grid now, or run the place commands yourself.")
+
+
+def cmd_apply(state, args):
+    plan = state.pending_plan
+    if not plan:
+        print("No pending verify solution to apply. Run 'verify' first (and don't change the "
+              "grid in between -- any place/clear/undo invalidates the pending plan).")
+        return
+    applied = 0
+    for step in plan:
+        try:
+            state.place(step['pos'], step['dirs'], step['piece'])
+            applied += 1
+        except Exception as e:
+            print(f"Stopped after applying {applied}/{len(plan)} placements: {e}")
+            print("(The grid may have changed since 'verify' ran -- run 'verify' again for a fresh plan.)")
+            return
+    print(f"Applied all {applied} placement(s) from the last verify solution.")
 
 
 def serialize(state):
@@ -304,6 +358,7 @@ DISPATCH = {
     'dist': cmd_dist,
     'check': cmd_check, 'c': cmd_check,
     'verify': cmd_verify, 'v': cmd_verify,
+    'apply': cmd_apply, 'a': cmd_apply,
     'save': cmd_save,
     'load': cmd_load,
 }

@@ -18,6 +18,11 @@ class PuzzleState:
         # 'prev' is the cell entry that occupied pos before this action (None if it was empty).
         # 'new' is the cell entry that occupies pos after this action (None if this action cleared it).
         self.history = []
+        # set by cmd_verify when it finds a SAT witness; a list of steps the
+        # REPL's 'apply' command can commit. Invalidated on any further
+        # mutation (place/clear/undo) so a stale plan can't silently be
+        # applied to a grid it no longer matches.
+        self.pending_plan = None
         for short, pdef in FIXED_PIECES.items():
             self.grid[pdef.pos] = {'dirs': pdef.dirs, 'type': pdef.type, 'piece': short, 'fixed': True}
             self.piece_pos[short] = pdef.pos
@@ -100,6 +105,7 @@ class PuzzleState:
         self.grid[pos] = new_entry
         self.piece_pos[short] = pos
         self.history.append({'pos': pos, 'prev': prev_copy, 'new': dict(new_entry)})
+        self.pending_plan = None
         return prev_copy
 
     def clear(self, pos):
@@ -113,6 +119,7 @@ class PuzzleState:
         del self.piece_pos[prev_copy['piece']]
         del self.grid[pos]
         self.history.append({'pos': pos, 'prev': prev_copy, 'new': None})
+        self.pending_plan = None
         return prev_copy
 
     def undo(self):
@@ -126,6 +133,7 @@ class PuzzleState:
         if action['prev'] is not None:
             self.grid[pos] = dict(action['prev'])
             self.piece_pos[action['prev']['piece']] = pos
+        self.pending_plan = None
         return pos
 
     def remaining_cells(self):
