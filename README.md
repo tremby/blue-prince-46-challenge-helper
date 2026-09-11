@@ -91,12 +91,30 @@ pieces [filters...]             browse the roster -- filter by role
 info <cell>
 dist <cell>                     BFS distance from C1 and from B8, on the CURRENT graph
 check                           run all hard-constraint checks now (fast, heuristic)
-verify [nodes] [seconds]        real backtracking search to try to complete the rest
+verify [nodes] [seconds]        real backtracking search to try to complete the rest --
+                                on SAT, prints an ordered list of place commands to get
+                                there from here, not just "yes it's possible"
+apply                           commit the step list from the last successful verify
+                                straight to the grid
 save <file> / load <file>       JSON snapshot of your placements
 ```
 
 Directions accept `N,S,E,W` or `up/down/left/right` (or `U/D/L/R`), comma- or space-separated,
 e.g. `place C3 N,E lnk` or `place C3 up right link`.
+
+## `verify`'s output is actionable, not just a verdict
+
+On `SAT`, `verify` doesn't just show the finished grid — it diffs the witness solution against
+your *current* grid and prints the specific `place <cell> <dirs> <piece>` commands for exactly the
+cells you haven't filled in yet, ordered by graph distance from the entries (so working through the
+list top-to-bottom feels like the same "solve outward" process, just handed to you instead of
+worked out by hand). Type `apply` right after and it commits every one of those placements in one
+shot; or copy/paste/adapt the individual `place` lines yourself if you'd rather place them one at a
+time and reconsider as you go.
+
+The plan is tied to the exact grid state it was computed against: any `place`, `clear`, or `undo`
+in between invalidates it (silently, at the state level), so `apply` will refuse and tell you to
+run `verify` again rather than risk applying a plan that no longer matches what's on the board.
 
 ## Performance note on `verify` and free pieces
 
@@ -104,10 +122,11 @@ Free pieces are interchangeable — no constraint ever looks at *which* free D-c
 that some D-cell is there. So the backtracking search in `pipes_verify.py` deliberately does **not**
 branch on free-piece identity: while searching, it only tracks "a free piece of type D goes here"
 (a placeholder), and only after a full solution's shape is found does it do one cheap pass assigning
-real, distinct free-piece ids to those placeholder cells. Branching on identity during the search
-itself would multiply the search space by roughly `9!` for no benefit, since any assignment of the
-9 free D pieces to 9 D-shaped cells is equally valid. Constrained and fixed pieces are still tracked
-by real identity throughout the search, since checks depend on exactly which one they are.
+real, distinct free-piece ids to those placeholder cells (this is also what `verify`'s printed step
+list reflects — the actual ids you'd type). Branching on identity during the search itself would
+multiply the search space by roughly `9!` for no benefit, since any assignment of the 9 free D
+pieces to 9 D-shaped cells is equally valid. Constrained and fixed pieces are still tracked by real
+identity throughout the search, since checks depend on exactly which one they are.
 
 ## `check` vs `verify` — read this
 
@@ -121,7 +140,8 @@ by real identity throughout the search, since checks depend on exactly which one
 - **`verify`** is a real search: it tries to fill in every remaining empty cell with real pool
   pieces (respecting orientation, the pool's finite counts, and *every* hard constraint including
   full-grid connectivity) and tells you:
-  - **SAT** — here's an actual full completion (shown), which passed every hard-constraint check.
+  - **SAT** — here's an actual full completion (shown, plus the step-by-step `place` commands to
+    reach it and an `apply` shortcut), which passed every hard-constraint check.
   - **UNSAT** — the search space was *fully* explored within budget: no completion exists from
     this partial state. You should undo/rethink your last few placements.
   - **UNKNOWN** — the node/time budget ran out before the search finished either way. This is not

@@ -245,25 +245,23 @@ _FREE = [
     _P('mai', 'mail-room', 'D', PieceRole.FREE),
 ]
 
-_entries = _FIXED + _CONSTRAINED + _FREE
-PIECES: dict = dict(_entries)
+PIECES: dict = dict(_FIXED + _CONSTRAINED + _FREE)
 
 # ---- sanity checks on the roster (fail loudly at import time if inconsistent) ----
-_shorts = [s for s, _ in _entries]
-_longs = [p.long for _, p in _entries]
+_shorts = [s for s, _ in _FIXED + _CONSTRAINED + _FREE]
 assert len(_shorts) == len(set(_shorts)), "duplicate short piece code in roster"
-assert len(_longs) == len(set(_longs)), "duplicate long piece name in roster"
 
-# Short and long names for the same entry are OK,
-# but can't collide with another entry's long name
-for short, piece in _entries:
-    for other_short, other_piece in _entries:
-        if piece is other_piece:
-            continue
-        assert short.lower() != other_piece.long.lower(), (
-            f"short code {short!r} collides with long name"
-            f"{other_piece.long!r}"
-        )
+# Build alias -> owning-short-code(s), so we can detect genuine ambiguity (two
+# DIFFERENT pieces mapping to the same typed token) while still allowing a
+# piece's own long alias to be identical to its own short code (no ambiguity
+# there -- both forms already mean the same piece).
+_alias_owners = defaultdict(set)
+for _s, _p in PIECES.items():
+    _alias_owners[_s.lower()].add(_s)
+    _alias_owners[_p.long.lower()].add(_s)
+
+_conflicts = {k: v for k, v in _alias_owners.items() if len(v) > 1}
+assert not _conflicts, f"ambiguous piece alias(es), shared by more than one piece: {_conflicts}"
 
 FIXED_PIECES = {s: p for s, p in PIECES.items() if p.role == PieceRole.FIXED}
 CONSTRAINED_PIECES = {s: p for s, p in PIECES.items() if p.role == PieceRole.CONSTRAINED}
@@ -281,10 +279,8 @@ assert POOL_TOTALS == {'X': 1, 'T': 8, 'I': 7, 'L': 12, 'D': 14}, \
 FIXED_CELLS = {p.pos: p.dirs for p in FIXED_PIECES.values()}
 ENTRIES = [p.pos for p in FIXED_PIECES.values() if p.entry]
 
-_ALIASES = {}
-for _s, _p in PIECES.items():
-    _ALIASES[_s.lower()] = _s
-    _ALIASES[_p.long.lower()] = _s
+# alias (short code OR long name, lowercased) -> canonical short id
+_ALIASES = {k: next(iter(v)) for k, v in _alias_owners.items()}
 
 
 def resolve_piece(token):

@@ -6,7 +6,7 @@ import atexit
 import shlex
 from pipes_core import (
     parse_cell, cell_str, parse_dirs, cell_type, all_cells, COLS, NROWS,
-    PIECES, PieceRole, resolve_piece, ALL_PIECE_TOKENS,
+    PIECES, PieceRole, resolve_piece, ALL_PIECE_TOKENS, ENTRIES,
     PIECES_BY_TYPE,
 )
 from pipes_state import PuzzleState
