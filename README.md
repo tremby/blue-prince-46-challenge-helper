@@ -180,8 +180,15 @@ back if I read something differently than you intended:
   I don't require it to be the *shortest* path, just *a* path, per your confirmation.
 - **stu's distance-3 rule**: measured strictly within C1's own BFS tree (not the union with B8's
   component), per your clarification.
-- **bal ↔ D cell**: requires an actual complete connection (not mere grid adjacency), per your
-  clarification.
+- **bal ↔ D cell, or both-sides-reach-an-entry**: satisfied by *either* of two branches. Branch 1
+  (the original rule): a complete connection directly to a D cell, on either side — mere grid
+  adjacency doesn't count. Branch 2: both of bal's two connections independently reach *some* entry
+  (same entry, different entries, or paths that later merge — all fine), via a path that doesn't
+  double back through bal itself. That last part matters: if one side of bal dead-ends into a branch
+  whose *only* route back to anything is through bal, that side doesn't count, even if the other side
+  reaches an entry easily — I check this by running the entry-reachability search with bal's own
+  position removed from the graph, so a dead-end branch is correctly seen as cut off rather than
+  "reachable by going back through bal."
 
 ## Soft preferences (not enforced by `check`/`verify`)
 

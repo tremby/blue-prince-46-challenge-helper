@@ -189,12 +189,39 @@ def check_bal(state):
     if 'bal' not in state.piece_pos:
         return 'PENDING', "bal not placed yet."
     pos = state.piece_pos['bal']
-    adj = state.adjacency()
-    ds = [state.grid[n]['type'] for n, d in adj.get(pos, []) if n in state.grid]
-    if any(t == 'D' for t in ds):
-        return 'SAT', f"bal at {cell_str(pos)} has a complete connection to a D cell."
-    return 'PENDING' if state.remaining_cells() else 'VIOLATED', \
-        f"bal at {cell_str(pos)} has no complete connection to any D cell yet."
+    dirs = state.grid[pos]['dirs']
+
+    # Branch 1 (original rule): a complete connection directly to a D cell.
+    for d in dirs:
+        nb = neighbor(pos, d)
+        if nb is not None and nb in state.grid and OPPOSITE[d] in state.grid[nb]['dirs']:
+            if state.grid[nb]['type'] == 'D':
+                return 'SAT', f"bal at {cell_str(pos)} has a complete connection to a D cell at {cell_str(nb)}."
+
+    # Branch 2: BOTH of bal's connections independently reach some entry, via a
+    # path that doesn't double back through bal itself. (They're allowed to
+    # reach the same entry, or different ones, or share cells further out --
+    # the only thing disqualified is a "path" that has to pass back through
+    # bal to get anywhere, since blocking bal's own position cuts that off.)
+    dist_excl_bal = state.bfs_from(_entry_positions(), blocked={pos})
+    ok_dirs = []
+    for d in dirs:
+        nb = neighbor(pos, d)
+        matched = nb is not None and nb in state.grid and OPPOSITE[d] in state.grid[nb]['dirs']
+        if matched and nb in dist_excl_bal:
+            ok_dirs.append(d)
+
+    if len(ok_dirs) == len(dirs):
+        return 'SAT', (f"bal at {cell_str(pos)}: both connections {sorted(dirs)} independently reach "
+                        f"an entry without passing back through bal.")
+
+    if state.remaining_cells():
+        return 'PENDING', (f"bal at {cell_str(pos)} has no complete connection to a D cell yet, and "
+                            f"only {len(ok_dirs)}/{len(dirs)} of its connections independently reach "
+                            f"an entry so far.")
+    return 'VIOLATED', (f"bal at {cell_str(pos)} has no complete connection to a D cell, and only "
+                         f"{len(ok_dirs)}/{len(dirs)} of its connections independently reach an entry "
+                         f"(both branches of the requirement fail).")
 
 
 def check_mir(state):
