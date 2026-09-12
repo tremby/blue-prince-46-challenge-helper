@@ -4,7 +4,7 @@ from itertools import cycle
 
 def get_style_by_role(role):
     if role == PieceRole.FIXED:
-        return ansi(fg=Color.WHITE, bold=True)
+        return ansi(fg=Color.WHITE, bold=False)
     if role == PieceRole.CONSTRAINED:
         return ansi(fg=Color.BRIGHT_YELLOW, bold=True)
     if role == PieceRole.FREE:
