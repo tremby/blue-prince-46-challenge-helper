@@ -178,7 +178,7 @@ class PieceDef:
     long: str                       # unique longer alias for autocomplete, e.g. 'garden'
     type: str                       # structural type: 'X' | 'T' | 'I' | 'L' | 'D'
     role: PieceRole
-    color: Optional[int] = None
+    color: Optional[int | Literal["multi"]] = Color.BRIGHT_BLUE
     pos: Optional[Tuple[int, int]] = None       # FIXED only: permanent position
     dirs: Optional[frozenset] = None            # FIXED only: permanent orientation
     entry: bool = False                         # FIXED only: is this a walk-graph entry?

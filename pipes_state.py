@@ -368,7 +368,8 @@ class PuzzleState:
         lines.append(ansi(fg=Color.YELLOW) + "10" + ansi(reset=True) + " "*13 + "".join([
             get_style_by_role(PieceRole.FIXED),
             GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])],
-            "r46",
+            ansi(fg=Color.BRIGHT_BLUE) + "r46",
+            get_style_by_role(PieceRole.FIXED),
             GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])],
             ansi(reset=True),
         ]))
@@ -480,7 +481,9 @@ class PuzzleState:
                 line += get_style_by_role(role)
                 if cell is not None and cell['piece'] == 'ent':
                     line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])]
+                    line += ansi(fg=Color.BRIGHT_BLUE)
                     line += 'hal' # Entrance hall atrium
+                    line += get_style_by_role(role)
                     line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])]
                     line += ' '
                 else:

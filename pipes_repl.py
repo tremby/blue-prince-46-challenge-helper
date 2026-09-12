@@ -167,7 +167,12 @@ def cmd_show(state, args):
     for i, t in enumerate(types):
         status_lines.append(f"\"{t}\" remaining:")
         status_lines += wrap_ansi(", ".join([
-            get_style_by_role(PIECES.get(n).role) + (ansi(fg=PIECES.get(n).color) if PIECES.get(n).color else "") + PIECES.get(n).long + ansi(reset=True) for n in PIECES_BY_TYPE[t] if n not in state.piece_pos
+            "".join([
+                get_style_by_role(PIECES.get(n).role),
+                (ansi(fg=PIECES.get(n).color) if PIECES.get(n).color else ""),
+                PIECES.get(n).long,
+                ansi(reset=True),
+            ]) for n in PIECES_BY_TYPE[t] if n not in state.piece_pos
         ]), width=status_width)
         if i < len(types) - 1:
             status_lines.append("")
