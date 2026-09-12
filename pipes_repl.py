@@ -12,11 +12,10 @@ from pipes_core import (
 from pipes_state import PuzzleState
 from pipes_constraints import run_all_checks
 from pipes_verify import verify
-import textwrap
 from itertools import zip_longest
 from shutil import get_terminal_size
 from math import ceil
-from color import Color, ansi
+from color import Color, ansi, wrap_ansi
 
 # --- optional line editing (arrow keys, history, Ctrl-R search, etc.) -------
 # `readline` is standard library on Linux/macOS and makes input() support all
@@ -175,7 +174,7 @@ def cmd_show(state, args):
     types = ['X', 'T', 'I', 'L', 'D']
     for i, t in enumerate(types):
         status_lines.append(f"\"{t}\" remaining:")
-        status_lines += textwrap.wrap(", ".join([
+        status_lines += wrap_ansi(", ".join([
             get_style_by_role(PIECES.get(n).role) + PIECES.get(n).long + ansi(reset=True) for n in PIECES_BY_TYPE[t] if n not in state.piece_pos
         ]), width=status_width)
         if i < len(types) - 1:
