@@ -7,6 +7,7 @@ from pipes_core import (
     PIECES, PieceRole, FIXED_PIECES, POOL_PIECES, CONSTRAINED_PIECES,
     FREE_PIECES, PIECES_BY_TYPE, POOL_TOTALS, resolve_piece, name_position_ok,
 )
+from color import Color, ansi
 
 
 class PuzzleState:
@@ -354,24 +355,39 @@ class PuzzleState:
                 return []
             return ["ghost"]
 
+        def get_style_by_role(role):
+            if role == PieceRole.FIXED:
+                return ansi(fg=Color.BRIGHT_BLUE, bold=True)
+            if role == PieceRole.CONSTRAINED:
+                return ansi(fg=Color.BRIGHT_YELLOW, bold=True)
+            if role == PieceRole.FREE:
+                return ansi(reset=True)
+            return ansi(fg=Color.BRIGHT_BLACK, bold=False)
+
         lines = []
 
         lines.append(" "*15 + "".join([
+            get_style_by_role(PieceRole.FIXED),
             GLYPHS[frozenset([frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
             GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])]*3,
             GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])],
+            ansi(reset=True),
         ]))
-        lines.append("10" + " "*13 + "".join([
+        lines.append(ansi(fg=Color.YELLOW) + "10" + ansi(reset=True) + " "*13 + "".join([
+            get_style_by_role(PieceRole.FIXED),
             GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])],
             "r46",
             GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])],
+            ansi(reset=True),
         ]))
         lines.append(" "*15 + "".join([
+            get_style_by_role(PieceRole.FIXED),
             GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
             GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
             GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s"])])],
             GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
             GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)])])],
+            ansi(reset=True),
         ]))
 
         for row in range(NROWS, 0, -1):
@@ -390,6 +406,7 @@ class PuzzleState:
                     role = None
                     is_ant = False
                     pretend_isolated = False
+                line += get_style_by_role(role)
                 line += GLYPHS[frozenset([frozenset(["s", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
                 line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
                 if is_ant and not pretend_isolated:
@@ -402,6 +419,7 @@ class PuzzleState:
                 line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["s", *get_decoration_by_role(role)])])]
                 if pos[0] < NCOLS - 1:
                     line += ' '
+                line += ansi(reset=True)
             lines.append(f"   " + line)
 
             # Middles of boxes
@@ -418,6 +436,7 @@ class PuzzleState:
                     piece = None
                     role = None
                     pretend_isolated = False
+                line += get_style_by_role(role)
                 if not pretend_isolated and cell is not None and cell['piece'] == 'gar' and uti_present:
                     line += ' ' # Potentially-open garage
                 else:
@@ -440,10 +459,13 @@ class PuzzleState:
                 elif cell is not None and not pretend_isolated and 'E' in cell['dirs']:
                     line += GLYPHS[frozenset([frozenset(["w"])])]
                 elif nextcell is not None and not next_pretend_isolated and 'W' in nextcell['dirs']:
+                    line += get_style_by_role(PIECES.get(nextcell['piece']).role)
                     line += GLYPHS[frozenset([frozenset(["e"])])]
+                    line += get_style_by_role(role)
                 else:
                     line += ' '
-            lines.append(f"{row:2d} " + line)
+                line += ansi(reset=True)
+            lines.append(ansi(fg=Color.YELLOW) + f"{row:2d} " + ansi(reset=True) + line)
 
             # Bottoms of boxes
             line = ''
@@ -459,6 +481,7 @@ class PuzzleState:
                     piece = None
                     role = None
                     pretend_isolated = False
+                line += get_style_by_role(role)
                 if cell is not None and cell['piece'] == 'ent':
                     line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])]
                     line += 'hal' # Entrance hall atrium
@@ -472,16 +495,19 @@ class PuzzleState:
                     line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["n", *get_decoration_by_role(role)])])]
                     if pos[0] < NCOLS - 1:
                         line += ' '
+                line += ansi(reset=True)
             lines.append(f"   " + line)
 
         lines.append("               " + "".join([
+            get_style_by_role(PieceRole.FIXED),
             GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
             GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
             " ",
             GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
             GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)])])],
+            ansi(reset=True),
         ]))
-        lines.append("     " + "     ".join(COLS))
+        lines.append("     " + ansi(fg=Color.YELLOW) + "     ".join(COLS) + ansi(reset=True))
         return "\n".join(lines)
 
     def cell_info(self, pos):

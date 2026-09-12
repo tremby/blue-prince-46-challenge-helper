@@ -16,6 +16,7 @@ import textwrap
 from itertools import zip_longest
 from shutil import get_terminal_size
 from math import ceil
+from color import Color, ansi
 
 # --- optional line editing (arrow keys, history, Ctrl-R search, etc.) -------
 # `readline` is standard library on Linux/macOS and makes input() support all
@@ -148,6 +149,15 @@ def cmd_undo(state, args):
     cmd_show(state, [])
 
 
+def get_style_by_role(role):
+    if role == PieceRole.FIXED:
+        return ansi(fg=Color.BRIGHT_BLUE, bold=True)
+    if role == PieceRole.CONSTRAINED:
+        return ansi(fg=Color.BRIGHT_YELLOW, bold=True)
+    if role == PieceRole.FREE:
+        return ansi(reset=True)
+    return ansi(fg=Color.BRIGHT_BLACK, bold=False)
+
 def cmd_show(state, args):
     grid_width = 32
     min_gap = 1
@@ -165,7 +175,9 @@ def cmd_show(state, args):
     types = ['X', 'T', 'I', 'L', 'D']
     for i, t in enumerate(types):
         status_lines.append(f"\"{t}\" remaining:")
-        status_lines += textwrap.wrap(", ".join([PIECES.get(n).long for n in PIECES_BY_TYPE[t] if n not in state.piece_pos]), width=status_width)
+        status_lines += textwrap.wrap(", ".join([
+            get_style_by_role(PIECES.get(n).role) + PIECES.get(n).long + ansi(reset=True) for n in PIECES_BY_TYPE[t] if n not in state.piece_pos
+        ]), width=status_width)
         if i < len(types) - 1:
             status_lines.append("")
 
