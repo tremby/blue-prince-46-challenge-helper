@@ -153,7 +153,7 @@ def cmd_show(state, args):
     grid_width = 32
     min_gap = 1
     max_gap = 2
-    min_status_width = 15
+    min_status_width = len(".x. remaining: nn")
     min_width = grid_width + min_gap + min_status_width
     term_width = get_terminal_size().columns
     gap_width = min(max_gap, max(min_gap, term_width - min_width))
@@ -166,7 +166,7 @@ def cmd_show(state, args):
     types = ['X', 'T', 'I', 'L', 'D']
     for i, t in enumerate(types):
         remaining = [PIECES.get(n) for n in PIECES_BY_TYPE[t] if n not in state.piece_pos]
-        status_lines.append(f"\"{t}\" remaining:")
+        status_lines.append(f"\"{t}\" remaining: {len(remaining)}")
         status_lines += wrap_ansi(", ".join([
             "".join([
                 get_style_by_role(p.role),
