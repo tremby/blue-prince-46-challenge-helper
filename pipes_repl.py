@@ -16,6 +16,7 @@ from itertools import zip_longest
 from shutil import get_terminal_size
 from math import ceil
 from color import Color, ansi, wrap_ansi, ANSIString
+from style import get_style_by_role
 
 # --- optional line editing (arrow keys, history, Ctrl-R search, etc.) -------
 # `readline` is standard library on Linux/macOS and makes input() support all
@@ -147,15 +148,6 @@ def cmd_undo(state, args):
 
     cmd_show(state, [])
 
-
-def get_style_by_role(role):
-    if role == PieceRole.FIXED:
-        return ansi(fg=Color.BRIGHT_BLUE, bold=True)
-    if role == PieceRole.CONSTRAINED:
-        return ansi(fg=Color.BRIGHT_YELLOW, bold=True)
-    if role == PieceRole.FREE:
-        return ansi(reset=True)
-    return ansi(fg=Color.BRIGHT_BLACK, bold=False)
 
 def cmd_show(state, args):
     grid_width = 32

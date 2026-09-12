@@ -8,6 +8,7 @@ from pipes_core import (
     FREE_PIECES, PIECES_BY_TYPE, POOL_TOTALS, resolve_piece, name_position_ok,
 )
 from color import Color, ansi
+from style import get_style_by_role
 
 
 class PuzzleState:
@@ -354,15 +355,6 @@ class PuzzleState:
             if role == PieceRole.FREE:
                 return []
             return ["ghost"]
-
-        def get_style_by_role(role):
-            if role == PieceRole.FIXED:
-                return ansi(fg=Color.BRIGHT_BLUE, bold=True)
-            if role == PieceRole.CONSTRAINED:
-                return ansi(fg=Color.BRIGHT_YELLOW, bold=True)
-            if role == PieceRole.FREE:
-                return ansi(reset=True)
-            return ansi(fg=Color.BRIGHT_BLACK, bold=False)
 
         lines = []
 
