@@ -214,11 +214,165 @@ class PuzzleState:
         obs_present = any(cell.get('piece') == 'obs' for cell in self.grid.values())
         uti_present = any(cell.get('piece') == 'uti' for cell in self.grid.values())
 
+        GLYPHS = {
+            frozenset([frozenset(["ghost", "w"]), frozenset(["ghost", "e"])]): "─",
+            frozenset([frozenset(["ghost", "n"]), frozenset(["ghost", "s"])]): "│",
+            frozenset([frozenset(["ghost", "s"]), frozenset(["ghost", "e"])]): "╭",
+            frozenset([frozenset(["ghost", "w"]), frozenset(["ghost", "s"])]): "╮",
+            frozenset([frozenset(["ghost", "n"]), frozenset(["ghost", "e"])]): "╰",
+            frozenset([frozenset(["ghost", "w"]), frozenset(["ghost", "n"])]): "╯",
+
+            frozenset([frozenset(["w"]), frozenset(["e"])]): "─",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["heavy", "e"])]): "━",
+            frozenset([frozenset(["n"]), frozenset(["s"])]): "│",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["heavy", "s"])]): "┃",
+            frozenset([frozenset(["dot3", "w"]), frozenset(["dot3", "e"])]): "┄",
+            frozenset([frozenset(["heavy", "dot3", "w"]), frozenset(["heavy", "dot3", "e"])]): "┅",
+            frozenset([frozenset(["dot3", "n"]), frozenset(["dot3", "s"])]): "┆",
+            frozenset([frozenset(["heavy", "dot3", "n"]), frozenset(["heavy", "dot3", "s"])]): "┇",
+            frozenset([frozenset(["dot4", "w"]), frozenset(["dot4", "e"])]): "┈",
+            frozenset([frozenset(["heavy", "dot4", "w"]), frozenset(["heavy", "dot4", "e"])]): "┉",
+            frozenset([frozenset(["dot4", "n"]), frozenset(["dot4", "s"])]): "┊",
+            frozenset([frozenset(["heavy", "dot4", "n"]), frozenset(["heavy", "dot4", "s"])]): "┋",
+            frozenset([frozenset(["s"]), frozenset(["e"])]): "┌",
+            frozenset([frozenset(["s"]), frozenset(["heavy", "e"])]): "┍",
+            frozenset([frozenset(["heavy", "s"]), frozenset(["e"])]): "┎",
+            frozenset([frozenset(["heavy", "s"]), frozenset(["heavy", "e"])]): "┏",
+            frozenset([frozenset(["w"]), frozenset(["s"])]): "┐",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["s"])]): "┑",
+            frozenset([frozenset(["w"]), frozenset(["heavy", "s"])]): "┒",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["heavy", "s"])]): "┓",
+            frozenset([frozenset(["n"]), frozenset(["e"])]): "└",
+            frozenset([frozenset(["n"]), frozenset(["heavy", "e"])]): "┕",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["e"])]): "┖",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["heavy", "e"])]): "┗",
+            frozenset([frozenset(["w"]), frozenset(["n"])]): "┘",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["n"])]): "┙",
+            frozenset([frozenset(["w"]), frozenset(["heavy", "n"])]): "┚",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["heavy", "n"])]): "┛",
+            frozenset([frozenset(["n"]), frozenset(["e"]), frozenset("s")]): "├",
+            frozenset([frozenset(["n"]), frozenset([]), frozenset([])]): "┝",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["e"]), frozenset(["s"])]): "┞",
+            frozenset([frozenset(["n"]), frozenset(["e"]), frozenset(["heavy", "s"])]): "┟",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["e"]), frozenset(["heavy", "s"])]): "┠",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["heavy", "e"]), frozenset(["s"])]): "┡",
+            frozenset([frozenset(["n"]), frozenset(["heavy", "e"]), frozenset(["heavy", "s"])]): "┢",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["heavy", "e"]), frozenset(["heavy", "s"])]): "┣",
+            frozenset([frozenset(["n"]), frozenset(["w"]), frozenset(["s"])]): "┤",
+            frozenset([frozenset(["n"]), frozenset(["heavy", "w"]), frozenset(["s"])]): "┥",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["w"]), frozenset(["s"])]): "┦",
+            frozenset([frozenset(["n"]), frozenset(["w"]), frozenset(["heavy", "s"])]): "┧",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["w"]), frozenset(["heavy", "s"])]): "┨",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["heavy", "w"]), frozenset(["s"])]): "┩",
+            frozenset([frozenset(["n"]), frozenset(["heavy", "w"]), frozenset(["heavy", "s"])]): "┪",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["heavy", "w"]), frozenset(["heavy", "s"])]): "┫",
+            frozenset([frozenset(["w"]), frozenset(["s"]), frozenset(["e"])]): "┬",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["s"]), frozenset(["e"])]): "┭",
+            frozenset([frozenset(["w"]), frozenset(["s"]), frozenset(["heavy", "e"])]): "┮",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["s"]), frozenset(["heavy", "e"])]): "┯",
+            frozenset([frozenset(["w"]), frozenset(["heavy", "s"]), frozenset(["e"])]): "┰",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["heavy", "s"]), frozenset(["e"])]): "┱",
+            frozenset([frozenset(["w"]), frozenset(["heavy", "s"]), frozenset(["heavy", "e"])]): "┲",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["heavy", "s"]), frozenset(["heavy", "e"])]): "┳",
+            frozenset([frozenset(["w"]), frozenset(["n"]), frozenset(["e"])]): "┴",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["n"]), frozenset(["e"])]): "┵",
+            frozenset([frozenset(["w"]), frozenset(["n"]), frozenset(["heavy", "e"])]): "┶",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["n"]), frozenset(["heavy", "e"])]): "┷",
+            frozenset([frozenset(["w"]), frozenset(["heavy", "n"]), frozenset(["e"])]): "┸",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["heavy", "n"]), frozenset(["e"])]): "┹",
+            frozenset([frozenset(["w"]), frozenset(["heavy", "n"]), frozenset(["heavy", "e"])]): "┺",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["heavy", "n"]), frozenset(["heavy", "e"])]): "┻",
+            frozenset([frozenset(["n"]), frozenset(["e"]), frozenset(["s"]), frozenset(["w"])]): "┼",
+            frozenset([frozenset(["n"]), frozenset(["e"]), frozenset(["s"]), frozenset(["heavy", "w"])]): "┽",
+            frozenset([frozenset(["n"]), frozenset(["heavy", "e"]), frozenset(["s"]), frozenset(["w"])]): "┾",
+            frozenset([frozenset(["n"]), frozenset(["heavy", "e"]), frozenset(["s"]), frozenset(["heavy", "w"])]): "┿",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["e"]), frozenset(["s"]), frozenset(["w"])]): "╀",
+            frozenset([frozenset(["n"]), frozenset(["e"]), frozenset(["heavy", "s"]), frozenset(["w"])]): "╁",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["e"]), frozenset(["heavy", "s"]), frozenset(["w"])]): "╂",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["e"]), frozenset(["s"]), frozenset(["heavy", "w"])]): "╃",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["heavy", "e"]), frozenset(["s"]), frozenset(["w"])]): "╄",
+            frozenset([frozenset(["n"]), frozenset(["e"]), frozenset(["heavy", "s"]), frozenset(["heavy", "w"])]): "╅",
+            frozenset([frozenset(["n"]), frozenset(["heavy", "e"]), frozenset(["heavy", "s"]), frozenset(["w"])]): "╆",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["heavy", "e"]), frozenset(["s"]), frozenset(["heavy", "w"])]): "╇",
+            frozenset([frozenset(["n"]), frozenset(["heavy", "e"]), frozenset(["heavy", "s"]), frozenset(["heavy", "w"])]): "╈",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["e"]), frozenset(["heavy", "s"]), frozenset(["heavy", "w"])]): "╉",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["heavy", "e"]), frozenset(["heavy", "s"]), frozenset(["w"])]): "╊",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["heavy", "e"]), frozenset(["heavy", "s"]), frozenset(["heavy", "w"])]): "╋",
+            frozenset([frozenset(["dot2", "w"]), frozenset(["dot2", "e"])]): "╌",
+            frozenset([frozenset(["heavy", "dot2", "w"]), frozenset(["heavy", "dot2", "e"])]): "╍",
+            frozenset([frozenset(["dot2", "n"]), frozenset(["dot2", "s"])]): "╎",
+            frozenset([frozenset(["heavy", "dot2", "n"]), frozenset(["heavy", "dot2", "s"])]): "╏",
+            frozenset([frozenset(["double", "w"]), frozenset(["double", "e"])]): "═",
+            frozenset([frozenset(["double", "n"]), frozenset(["double", "s"])]): "║",
+            frozenset([frozenset(["s"]), frozenset(["double", "e"])]): "╒",
+            frozenset([frozenset(["double", "s"]), frozenset(["e"])]): "╓",
+            frozenset([frozenset(["double", "s"]), frozenset(["double", "e"])]): "╔",
+            frozenset([frozenset(["double", "w"]), frozenset(["s"])]): "╕",
+            frozenset([frozenset(["w"]), frozenset(["double", "s"])]): "╖",
+            frozenset([frozenset(["double", "w"]), frozenset(["double", "s"])]): "╗",
+            frozenset([frozenset(["n"]), frozenset(["double", "e"])]): "╘",
+            frozenset([frozenset(["double", "n"]), frozenset(["e"])]): "╙",
+            frozenset([frozenset(["double", "n"]), frozenset(["double", "e"])]): "╚",
+            frozenset([frozenset(["n"]), frozenset(["double", "w"])]): "╛",
+            frozenset([frozenset(["double", "n"]), frozenset(["w"])]): "╜",
+            frozenset([frozenset(["double", "n"]), frozenset(["double", "w"])]): "╝",
+            frozenset([frozenset(["n"]), frozenset(["s"]), frozenset(["double", "e"])]): "╞",
+            frozenset([frozenset(["double", "n"]), frozenset(["double", "s"]), frozenset(["e"])]): "╟",
+            frozenset([frozenset(["double", "n"]), frozenset(["double", "s"]), frozenset(["double", "e"])]): "╠",
+            frozenset([frozenset(["n"]), frozenset(["s"]), frozenset(["double", "w"])]): "╡",
+            frozenset([frozenset(["double", "n"]), frozenset(["double", "s"]), frozenset(["w"])]): "╢",
+            frozenset([frozenset(["double", "n"]), frozenset(["double", "s"]), frozenset(["double", "w"])]): "╣",
+            frozenset([frozenset(["double", "w"]), frozenset(["double", "e"]), frozenset(["s"])]): "╤",
+            frozenset([frozenset(["w"]), frozenset(["e"]), frozenset(["double", "s"])]): "╥",
+            frozenset([frozenset(["double", "w"]), frozenset(["double", "e"]), frozenset(["double", "s"])]): "╦",
+            frozenset([frozenset(["double", "w"]), frozenset(["double", "e"]), frozenset(["n"])]): "╧",
+            frozenset([frozenset(["w"]), frozenset(["e"]), frozenset(["double", "n"])]): "╨",
+            frozenset([frozenset(["double", "w"]), frozenset(["double", "e"]), frozenset(["double", "n"])]): "╩",
+            frozenset([frozenset(["double", "w"]), frozenset(["double", "e"]), frozenset(["n"]), frozenset(["s"])]): "╪",
+            frozenset([frozenset(["double", "n"]), frozenset(["double", "s"]), frozenset(["e"]), frozenset(["w"])]): "╫",
+            frozenset([frozenset(["double", "n"]), frozenset(["double", "e"]), frozenset(["double", "s"]), frozenset(["double", "w"])]): "╬",
+            frozenset([frozenset(["w"])]): "╴",
+            frozenset([frozenset(["n"])]): "╵",
+            frozenset([frozenset(["e"])]): "╶",
+            frozenset([frozenset(["s"])]): "╷",
+            frozenset([frozenset(["heavy", "w"])]): "╸",
+            frozenset([frozenset(["heavy", "n"])]): "╹",
+            frozenset([frozenset(["heavy", "e"])]): "╺",
+            frozenset([frozenset(["heavy", "s"])]): "╻",
+            frozenset([frozenset(["w"]), frozenset(["heavy", "e"])]): "╼",
+            frozenset([frozenset(["n"]), frozenset(["heavy", "s"])]): "╽",
+            frozenset([frozenset(["heavy", "w"]), frozenset(["e"])]): "╾",
+            frozenset([frozenset(["heavy", "n"]), frozenset(["s"])]): "╿",
+        }
+
+        def get_decoration_by_role(role):
+            if role == PieceRole.FIXED:
+                return ["double"]
+            if role == PieceRole.CONSTRAINED:
+                return ["heavy"]
+            if role == PieceRole.FREE:
+                return []
+            return ["ghost"]
+
         lines = []
 
-        lines.append("               ┏━━━┓")
-        lines.append("10             ┃r46┃")
-        lines.append("               ┗━┳━┛")
+        lines.append(" "*15 + "".join([
+            GLYPHS[frozenset([frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
+            GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])]*3,
+            GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])],
+        ]))
+        lines.append("10" + " "*13 + "".join([
+            GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])],
+            "r46",
+            GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])],
+        ]))
+        lines.append(" "*15 + "".join([
+            GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
+            GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
+            GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s"])])],
+            GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
+            GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)])])],
+        ]))
 
         for row in range(NROWS, 0, -1):
             # Tops of boxes
@@ -227,22 +381,25 @@ class PuzzleState:
                 pos = (col, row)
                 try:
                     cell = self.grid[pos]
+                    piece = PIECES.get(cell['piece'])
+                    role = piece.role
                     is_ant = cell['piece'] == 'ant'
                     pretend_isolated = is_ant and not obs_present
                 except KeyError:
                     cell = None
+                    role = None
                     is_ant = False
                     pretend_isolated = False
-                line += '┏' if cell is not None else '┌'
-                line += '━' if cell is not None else '─'
+                line += GLYPHS[frozenset([frozenset(["s", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
+                line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
                 if is_ant and not pretend_isolated:
-                    line += '┻'
+                    line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)]), frozenset(["n"])])]
                 elif not pretend_isolated and cell is not None and 'N' in cell['dirs']:
-                    line += '┻'
+                    line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)]), frozenset(["n"])])]
                 else:
-                    line += '━' if cell is not None else '─'
-                line += '━' if cell is not None else '─'
-                line += '┓' if cell is not None else '┐'
+                    line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
+                line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
+                line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["s", *get_decoration_by_role(role)])])]
                 if pos[0] < NCOLS - 1:
                     line += ' '
             lines.append(f"   " + line)
@@ -253,24 +410,23 @@ class PuzzleState:
                 pos = (col, row)
                 try:
                     cell = self.grid[pos]
+                    piece = PIECES.get(cell['piece'])
+                    role = piece.role
                     pretend_isolated = cell['piece'] == 'ant' and not obs_present
                 except KeyError:
                     cell = None
+                    piece = None
+                    role = None
                     pretend_isolated = False
-                if not pretend_isolated and cell is not None and 'W' in cell['dirs']:
-                    line += '┫'
-                elif not pretend_isolated and cell is not None and cell['piece'] == 'gar' and uti_present:
+                if not pretend_isolated and cell is not None and cell['piece'] == 'gar' and uti_present:
                     line += ' ' # Potentially-open garage
                 else:
-                    line += '┃' if cell is not None else '│'
+                    line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(role)]), frozenset(["s", *get_decoration_by_role(role)]), *([frozenset(["w"])] if not pretend_isolated and cell is not None and 'W' in cell['dirs'] else [])])]
                 if cell is not None and cell['piece'] is not None:
                     line += self.grid[pos]['piece']
                 else:
                     line += '   '
-                if not pretend_isolated and cell is not None and 'E' in cell['dirs']:
-                    line += '┣'
-                else:
-                    line += '┃' if cell is not None else '│'
+                line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(role)]), frozenset(["s", *get_decoration_by_role(role)]), *([frozenset(["e"])] if not pretend_isolated and cell is not None and 'E' in cell['dirs'] else [])])]
                 try:
                     nextcell = self.grid[(col + 1, row)]
                     next_pretend_isolated = nextcell['piece'] == 'ant' and not obs_present
@@ -280,11 +436,11 @@ class PuzzleState:
                 if pos[0] >= NCOLS - 1:
                     pass
                 elif cell is not None and nextcell is not None and not pretend_isolated and not next_pretend_isolated and 'E' in cell['dirs'] and 'W' in nextcell['dirs']:
-                    line += '━'
+                    line += GLYPHS[frozenset([frozenset(["w"]), frozenset(["e"])])]
                 elif cell is not None and not pretend_isolated and 'E' in cell['dirs']:
-                    line += '╸'
+                    line += GLYPHS[frozenset([frozenset(["w"])])]
                 elif nextcell is not None and not next_pretend_isolated and 'W' in nextcell['dirs']:
-                    line += '╺'
+                    line += GLYPHS[frozenset([frozenset(["e"])])]
                 else:
                     line += ' '
             lines.append(f"{row:2d} " + line)
@@ -295,26 +451,36 @@ class PuzzleState:
                 pos = (col, row)
                 try:
                     cell = self.grid[pos]
+                    piece = PIECES.get(cell['piece'])
+                    role = piece.role
                     pretend_isolated = cell['piece'] == 'ant' and not obs_present
                 except KeyError:
                     cell = None
+                    piece = None
+                    role = None
                     pretend_isolated = False
                 if cell is not None and cell['piece'] == 'ent':
-                    line += '┃hal┃ ' # Entrance hall atrium
+                    line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])]
+                    line += 'hal' # Entrance hall atrium
+                    line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])]
+                    line += ' '
                 else:
-                    line += '┗' if cell is not None else '└'
-                    line += '━' if cell is not None else '─'
-                    if not pretend_isolated and cell is not None and 'S' in cell['dirs']:
-                        line += '┳' if cell is not None else '┬'
-                    else:
-                        line += '━' if cell is not None else '─'
-                    line += '━' if cell is not None else '─'
-                    line += '┛' if cell is not None else '┘'
+                    line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
+                    line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
+                    line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)]), *([frozenset(["s"])] if not pretend_isolated and cell is not None and 'S' in cell['dirs'] else [])])]
+                    line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
+                    line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["n", *get_decoration_by_role(role)])])]
                     if pos[0] < NCOLS - 1:
                         line += ' '
             lines.append(f"   " + line)
 
-        lines.append("               ┗━ ━┛")
+        lines.append("               " + "".join([
+            GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
+            GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
+            " ",
+            GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["e", *get_decoration_by_role(PieceRole.FIXED)])])],
+            GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)])])],
+        ]))
         lines.append("     " + "     ".join(COLS))
         return "\n".join(lines)
 
