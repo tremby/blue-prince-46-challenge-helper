@@ -258,7 +258,7 @@ def wrap_ansi(text, width):
         if i:
             line = ANSIString(state_prefix() + line)
 
-        result.append(line)
+        result.append(line + ansi(reset=True))
 
         for match in _ANSI_RE.finditer(line):
             update_state(match.group())
