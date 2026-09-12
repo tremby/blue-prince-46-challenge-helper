@@ -434,7 +434,11 @@ class PuzzleState:
                 else:
                     line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(role)]), frozenset(["s", *get_decoration_by_role(role)]), *([frozenset(["w"])] if not pretend_isolated and cell is not None and 'W' in cell['dirs'] else [])])]
                 if cell is not None and cell['piece'] is not None:
+                    if piece.color is not None:
+                        line += ansi(fg=piece.color)
                     line += self.grid[pos]['piece']
+                    if piece.color is not None:
+                        line += get_style_by_role(role)
                 else:
                     line += '   '
                 line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(role)]), frozenset(["s", *get_decoration_by_role(role)]), *([frozenset(["e"])] if not pretend_isolated and cell is not None and 'E' in cell['dirs'] else [])])]

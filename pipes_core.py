@@ -8,6 +8,7 @@ Directions: 'N','S','E','W' (up/down/right/left in grid terms).
 from collections import deque, defaultdict
 import itertools
 import copy
+from color import Color
 
 COLS = "ABCDE"
 NROWS = 9
@@ -177,6 +178,7 @@ class PieceDef:
     long: str                       # unique longer alias for autocomplete, e.g. 'garden'
     type: str                       # structural type: 'X' | 'T' | 'I' | 'L' | 'D'
     role: PieceRole
+    color: Optional[int] = None
     pos: Optional[Tuple[int, int]] = None       # FIXED only: permanent position
     dirs: Optional[frozenset] = None            # FIXED only: permanent orientation
     entry: bool = False                         # FIXED only: is this a walk-graph entry?
@@ -219,12 +221,12 @@ _FREE = [
     _P('aqu', 'aquarium', 'T', PieceRole.FREE),
     _P('con', 'conference-room', 'T', PieceRole.FREE),
     # I x4
-    _P('spa', 'spare-room', 'I', PieceRole.FREE),
+    _P('spa', 'spare-room', 'I', PieceRole.FREE, color=Color.BRIGHT_MAGENTA),
     _P('rum', 'rumpus-room', 'I', PieceRole.FREE),
     _P('drf', 'drafting-room', 'I', PieceRole.FREE),
     _P('wor', 'workshop', 'I', PieceRole.FREE),
     # L x9
-    _P('par', 'parlour', 'L', PieceRole.FREE),
+    _P('par', 'parlour', 'L', PieceRole.FREE, color=Color.BRIGHT_RED),
     _P('bil', 'billiard-room', 'L', PieceRole.FREE),
     _P('noo', 'nook', 'L', PieceRole.FREE),
     _P('mus', 'music-room', 'L', PieceRole.FREE),
