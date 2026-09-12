@@ -163,7 +163,7 @@ def orientations_for_type(ctype, allowed):
 
 from enum import Enum
 from dataclasses import dataclass, field
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Literal
 
 
 class PieceRole(Enum):
@@ -218,7 +218,7 @@ _FREE = [
     _P('drw', 'drawing-room', 'T', PieceRole.FREE),
     _P('sec', 'security', 'T', PieceRole.FREE),
     _P('din', 'dining-room', 'T', PieceRole.FREE),
-    _P('aqu', 'aquarium', 'T', PieceRole.FREE),
+    _P('aqu', 'aquarium', 'T', PieceRole.FREE, color="multi"),
     _P('con', 'conference-room', 'T', PieceRole.FREE),
     # I x4
     _P('spa', 'spare-room', 'I', PieceRole.FREE, color=Color.BRIGHT_MAGENTA),

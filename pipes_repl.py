@@ -16,7 +16,7 @@ from itertools import zip_longest
 from shutil import get_terminal_size
 from math import ceil
 from color import Color, ansi, wrap_ansi, ANSIString
-from style import get_style_by_role
+from style import get_style_by_role, colorname
 
 # --- optional line editing (arrow keys, history, Ctrl-R search, etc.) -------
 # `readline` is standard library on Linux/macOS and makes input() support all
@@ -169,8 +169,7 @@ def cmd_show(state, args):
         status_lines += wrap_ansi(", ".join([
             "".join([
                 get_style_by_role(PIECES.get(n).role),
-                (ansi(fg=PIECES.get(n).color) if PIECES.get(n).color else ""),
-                PIECES.get(n).long,
+                colorname(PIECES.get(n).long, PIECES.get(n).color),
                 ansi(reset=True),
             ]) for n in PIECES_BY_TYPE[t] if n not in state.piece_pos
         ]), width=status_width)

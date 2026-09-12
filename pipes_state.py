@@ -8,7 +8,7 @@ from pipes_core import (
     FREE_PIECES, PIECES_BY_TYPE, POOL_TOTALS, resolve_piece, name_position_ok,
 )
 from color import Color, ansi
-from style import get_style_by_role
+from style import get_style_by_role, colorname
 
 
 class PuzzleState:
@@ -435,9 +435,7 @@ class PuzzleState:
                 else:
                     line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(role)]), frozenset(["s", *get_decoration_by_role(role)]), *([frozenset(["w"])] if not pretend_isolated and cell is not None and 'W' in cell['dirs'] else [])])]
                 if cell is not None and cell['piece'] is not None:
-                    if piece.color is not None:
-                        line += ansi(fg=piece.color)
-                    line += self.grid[pos]['piece']
+                    line += colorname(piece.short, piece.color)
                     if piece.color is not None:
                         line += get_style_by_role(role)
                 else:
