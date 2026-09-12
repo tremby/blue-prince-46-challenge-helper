@@ -165,7 +165,7 @@ def cmd_show(state, args):
     status_lines = []
     types = ['X', 'T', 'I', 'L', 'D']
     for i, t in enumerate(types):
-        remaining = [PIECES.get(n) for n in PIECES_BY_TYPE[t] if n not in state.piece_pos]
+        remaining = sorted([PIECES.get(n) for n in PIECES_BY_TYPE[t] if n not in state.piece_pos], key=lambda p: p.long)
         status_lines.append(f"\"{t}\" remaining: {len(remaining)}")
         status_lines += wrap_ansi(", ".join([
             "".join([
