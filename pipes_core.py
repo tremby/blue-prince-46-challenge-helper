@@ -218,10 +218,10 @@ _FREE = [
     _P('drw', 'drawing-room', 'T', PieceRole.FREE),
     _P('sec', 'security', 'T', PieceRole.FREE),
     _P('din', 'dining-room', 'T', PieceRole.FREE),
-    _P('aqu', 'aquarium', 'T', PieceRole.FREE, color="rainbow"),
-    _P('con', 'conference-room', 'T', PieceRole.FREE),
+    _P('aqm', 'aquarium', 'T', PieceRole.FREE, color="rainbow"),
+    _P('cnf', 'conference-room', 'T', PieceRole.FREE),
     # I x4
-    _P('spa', 'spare-room', 'I', PieceRole.FREE, color=Color.BRIGHT_MAGENTA),
+    _P('spr', 'spare-room', 'I', PieceRole.FREE, color=Color.BRIGHT_MAGENTA),
     _P('rum', 'rumpus-room', 'I', PieceRole.FREE),
     _P('drf', 'drafting-room', 'I', PieceRole.FREE),
     _P('wor', 'workshop', 'I', PieceRole.FREE),
@@ -237,14 +237,14 @@ _FREE = [
     _P('lab', 'laboratory', 'L', PieceRole.FREE),
     # D x9
     _P('clo', 'closet', 'D', PieceRole.FREE),
-    _P('wal', 'walk-in-closet', 'D', PieceRole.FREE),
+    _P('wlk', 'walk-in-closet', 'D', PieceRole.FREE),
     _P('att', 'attic', 'D', PieceRole.FREE),
     _P('sto', 'storeroom', 'D', PieceRole.FREE),
-    _P('win', 'wine-cellar', 'D', PieceRole.FREE),
+    _P('wcl', 'wine-cellar', 'D', PieceRole.FREE),
     _P('vau', 'vault', 'D', PieceRole.FREE),
     _P('uti', 'utility-closet', 'D', PieceRole.FREE),
-    _P('coa', 'coat-check', 'D', PieceRole.FREE),
-    _P('mai', 'mail-room', 'D', PieceRole.FREE),
+    _P('cck', 'coat-check', 'D', PieceRole.FREE),
+    _P('mrm', 'mail-room', 'D', PieceRole.FREE),
 ]
 
 PIECES: dict = dict(_FIXED + _CONSTRAINED + _FREE)
