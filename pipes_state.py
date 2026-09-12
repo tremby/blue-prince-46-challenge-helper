@@ -349,9 +349,9 @@ class PuzzleState:
 
         def get_decoration_by_role(role):
             if role == PieceRole.FIXED:
-                return ["heavy"]
-            if role == PieceRole.CONSTRAINED:
                 return ["double"]
+            if role == PieceRole.CONSTRAINED:
+                return ["heavy"]
             if role == PieceRole.FREE:
                 return []
             return ["ghost"]
