@@ -15,7 +15,7 @@ from pipes_verify import verify
 from itertools import zip_longest
 from shutil import get_terminal_size
 from math import ceil
-from color import Color, ansi, wrap_ansi
+from color import Color, ansi, wrap_ansi, ANSIString
 
 # --- optional line editing (arrow keys, history, Ctrl-R search, etc.) -------
 # `readline` is standard library on Linux/macOS and makes input() support all
@@ -186,7 +186,7 @@ def cmd_show(state, args):
         status_lines[0:0] = [""] * padding
 
     for (grid, status) in zip_longest(grid_lines, status_lines):
-        print(f"{(grid or ""): <{grid_width}}{" "*gap_width}{status or ""}")
+        print(f"{(grid or ""): <{grid_width + len(grid) - len(ANSIString(grid))}}{" "*gap_width}{status or ""}")
 
 
 def cmd_status(state, args):
