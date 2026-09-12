@@ -178,7 +178,7 @@ class PieceDef:
     long: str                       # unique longer alias for autocomplete, e.g. 'garden'
     type: str                       # structural type: 'X' | 'T' | 'I' | 'L' | 'D'
     role: PieceRole
-    color: Optional[int | Literal["multi"]] = Color.BRIGHT_BLUE
+    color: Optional[int | Literal["rainbow"]] = Color.BRIGHT_BLUE
     pos: Optional[Tuple[int, int]] = None       # FIXED only: permanent position
     dirs: Optional[frozenset] = None            # FIXED only: permanent orientation
     entry: bool = False                         # FIXED only: is this a walk-graph entry?
@@ -218,7 +218,7 @@ _FREE = [
     _P('drw', 'drawing-room', 'T', PieceRole.FREE),
     _P('sec', 'security', 'T', PieceRole.FREE),
     _P('din', 'dining-room', 'T', PieceRole.FREE),
-    _P('aqu', 'aquarium', 'T', PieceRole.FREE, color="multi"),
+    _P('aqu', 'aquarium', 'T', PieceRole.FREE, color="rainbow"),
     _P('con', 'conference-room', 'T', PieceRole.FREE),
     # I x4
     _P('spa', 'spare-room', 'I', PieceRole.FREE, color=Color.BRIGHT_MAGENTA),

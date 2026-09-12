@@ -1,6 +1,5 @@
 from color import Color, ansi
 from pipes_core import PieceRole
-from itertools import cycle
 
 def get_style_by_role(role):
     if role == PieceRole.FIXED:
@@ -14,8 +13,8 @@ def get_style_by_role(role):
 def colorname(name, color):
     if color is None:
         return name
-    if color == "multi":
-        colors = cycle([
+    if color == "rainbow":
+        colors = [
             Color.BRIGHT_MAGENTA,
             Color.BLUE,
             Color.BRIGHT_BLUE,
@@ -24,11 +23,9 @@ def colorname(name, color):
             Color.BRIGHT_YELLOW,
             Color.YELLOW,
             Color.BRIGHT_RED,
-        ])
+        ]
         return "".join([
-            item for sublist in
-            [[ansi(fg=col), let] for let, col in zip(name, colors)]
-            for item in sublist
+            ansi(fg=colors[round((len(colors) - 1) * i / (len(name) - 1))]) + let for i, let in enumerate(name)
         ])
 
     return ansi(fg=color) + name
