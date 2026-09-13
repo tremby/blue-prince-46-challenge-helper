@@ -11,7 +11,7 @@ from pipes_core import (
 )
 from pipes_state import PuzzleState
 from pipes_constraints import run_all_checks
-from pipes_verify import verify
+from pipes_verify import verify, verify_parallel
 from itertools import zip_longest
 from shutil import get_terminal_size
 from math import ceil
@@ -76,13 +76,21 @@ Commands:
   check                         Run all hard-constraint checks on the CURRENT
                                 (possibly partial) grid. Fast, heuristic-only
                                 for anything not yet fully determined.
-  verify [nodes] [seconds]      Run a real backtracking search to see if the
+  verify [nodes] [seconds] [workers]
+                                Run a real backtracking search to see if the
                                 CURRENT partial grid can be completed into a
                                 full legal solution. Defaults: 200000 nodes,
-                                20 seconds. Reports SAT (with a step-by-step
-                                list of place commands to reach it, ordered
-                                outward from the entries), UNSAT (provably
-                                impossible), or UNKNOWN (budget ran out first).
+                                20 seconds, and workers = your CPU count (set
+                                workers to 1 to force single-process). With
+                                workers > 1, nodes/seconds apply PER WORKER
+                                PROCESS (they run concurrently, splitting the
+                                search at the most-constrained empty cell --
+                                see the README for the caveats on UNSAT/UNKNOWN
+                                with multiple workers). Reports SAT (with a
+                                step-by-step list of place commands to reach
+                                it, ordered outward from the entries), UNSAT
+                                (provably impossible), or UNKNOWN (budget ran
+                                out first).
   apply                          Commit the step list from the last successful
                                 'verify' straight to the grid. Invalidated by
                                 any place/clear/undo done since -- run
@@ -248,8 +256,17 @@ def cmd_check(state, args):
 def cmd_verify(state, args):
     nodes = int(args[0]) if len(args) > 0 else 200000
     seconds = float(args[1]) if len(args) > 1 else 20.0
-    print(f"Running backtracking verification (node budget={nodes}, time budget={seconds}s)...")
-    res = verify(state, node_budget=nodes, time_budget=seconds)
+    default_workers = max(1, os.cpu_count() or 1)
+    workers = int(args[2]) if len(args) > 2 else default_workers
+
+    if workers > 1:
+        print(f"Running backtracking verification across {workers} worker process(es) "
+              f"(node budget={nodes}/worker, time budget={seconds}s/worker)...")
+        res = verify_parallel(state, node_budget=nodes, time_budget=seconds, workers=workers)
+    else:
+        print(f"Running backtracking verification (node budget={nodes}, time budget={seconds}s)...")
+        res = verify(state, node_budget=nodes, time_budget=seconds)
+
     print(f"Result: {res.result}  (nodes explored: {res.nodes}, time: {res.elapsed:.2f}s)")
     if res.note:
         print(res.note)

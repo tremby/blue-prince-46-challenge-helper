@@ -277,7 +277,7 @@ ALL_CHECKS = [
 ]
 
 
-def run_all_checks(state, full=False):
+def run_all_checks(state, full=False, short_circuit=False):
     out = []
     for name, fn in ALL_CHECKS:
         if name == 'connectivity':
@@ -285,4 +285,6 @@ def run_all_checks(state, full=False):
         else:
             status, msg = fn(state)
         out.append((name, status, msg))
+        if short_circuit and status != 'SAT':
+            return out
     return out

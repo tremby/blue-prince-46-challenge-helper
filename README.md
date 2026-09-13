@@ -116,6 +116,73 @@ The plan is tied to the exact grid state it was computed against: any `place`, `
 in between invalidates it (silently, at the state level), so `apply` will refuse and tell you to
 run `verify` again rather than risk applying a plan that no longer matches what's on the board.
 
+## How `verify` is optimized
+
+Several layers, roughly in order of how much they matter:
+
+**Reduced duplicated effort:**
+- `allowed_dirs(pos)` and `orientations_for_type(ctype, allowed)` are pure functions of tiny, fixed
+  inputs (45 positions; ~9 distinct edge/corner direction-sets × 5 types) but were being freshly
+  recomputed — including an `itertools.combinations` call — on every single domain query. They're
+  now `@lru_cache`d, so each distinct input is computed once, ever.
+- Which CONSTRAINED pieces can even legally sit at a given position (`name_position_ok`, filtered by
+  type) doesn't depend on search state at all, so it's precomputed once at import time into
+  `_STATIC_CANDIDATES` rather than re-scanned against all 13 constrained pieces on every domain query.
+- The MRV variable-selection loop was calling `domain_for()` on the winning cell *twice* — once while
+  ranking it against the other candidates, then again after picking it, needlessly redoing the same
+  work. Fixed to reuse the first computation.
+- Leaf-level validation (`run_all_checks`) now supports short-circuiting on the first failing check
+  instead of always running all 9 checks to completion — most failing leaves fail on connectivity,
+  which is checked first, so this skips the other 8 in the common case. (The REPL's own `check` /
+  witness-display calls still run every check, since you want to *see* every status there.)
+
+**Stronger pruning ("prune impossible branches"):** the original pruning only asked "can this one
+cell ever gain a matched edge at all?" — which misses a small *cluster* of cells that are jointly
+sealed off (each has a matched edge to another member of the cluster, so neither looks "isolated"
+individually) but the cluster as a whole has no entry and no remaining open direction to grow
+through. `any_dead_component_nearby()` generalizes the check to the whole connected component after
+each placement: flood-fill outward through complete connections only, and if that component contains
+no entry and none of its members has an unfilled neighbor left to grow into, the branch is dead —
+detected immediately rather than only once the whole board is filled in and the final connectivity
+check finally runs. (I confirmed this catches cases the old single-cell check missed — see the
+sealed-2-cell-pair example I tested directly.)
+
+**Memoization:** true state memoization (a transposition table keyed on board state) isn't a good
+fit here — the state space of "which specific piece sits where" is astronomically large and branches
+essentially never revisit the same state, so a hash table would cost more than it'd ever save. What
+*is* memoized is the small set of pure geometric facts above (orientations, allowed directions,
+per-position piece eligibility), which really do get queried with the same inputs over and over.
+
+**Parallelization:** `verify_parallel()` (wired into the REPL's `verify` command — see below) splits
+the search at the root: each candidate for the single most-constrained empty cell defines a fully
+independent subtree, so each one runs in its own OS process via `concurrent.futures.ProcessPoolExecutor`.
+Python's GIL makes threads useless for CPU-bound work like this, so this uses real separate processes.
+If one process finds SAT, the result returns immediately (already-running sibling processes aren't
+forcibly killed — Python can only cancel futures that haven't started yet — so they may keep running
+briefly in the background, but this doesn't affect correctness). If the root cell has more candidates
+than there are workers, the per-branch time/node budget is divided by the number of sequential rounds
+needed, so `verify 200000 20 4` still takes roughly 20 seconds total rather than silently scaling up
+to `ceil(candidates / workers) × 20s`. The tradeoff: dividing an already-fixed budget across more
+branches than you have workers means each branch gets *less* time than a single-process run would
+give it, so `UNKNOWN` becomes more likely than a straight `UNSAT` in that regime — parallelism buys
+wall-clock speed, most usefully when the root cell's candidate count is roughly the worker count or
+fewer.
+
+*(Honest caveat: I benchmarked all of this in a sandbox with exactly 1 CPU core, where spawning
+multiple worker processes can only add overhead, not speed things up — I confirmed the multiprocessing
+plumbing itself works correctly there (real processes spawn, results come back, budgets are honored),
+and separately unit-tested the SAT/UNSAT/UNKNOWN aggregation logic directly against fabricated
+results so it doesn't depend on genuinely parallel hardware to verify. On your actual multi-core
+machine, `verify`'s default worker count is `os.cpu_count()`, and you should see a real wall-clock
+speedup roughly proportional to how many of the root cell's candidates get spread across your cores.)*
+
+**What none of this changes:** the fundamental point from before still holds — full-grid connectivity
+is a tight global constraint, and a nearly-empty board has a genuinely enormous search space. These
+optimizations make each unit of search faster and prune more aggressively, and parallelism adds real
+wall-clock throughput on real hardware, but none of it turns an inherently exponential search into a
+fast one from scratch. `verify` remains most useful once a good chunk of the board is already filled
+in by hand, per the "solve outward" workflow.
+
 ## Performance note on `verify` and free pieces
 
 Free pieces are interchangeable — no constraint ever looks at *which* free D-cell is where, only

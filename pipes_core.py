@@ -6,6 +6,7 @@ Directions: 'N','S','E','W' (up/down/right/left in grid terms).
 """
 
 from collections import deque, defaultdict
+from functools import lru_cache
 import itertools
 import copy
 from color import Color
@@ -63,8 +64,11 @@ def neighbor(pos, d):
     return None
 
 
+@lru_cache(maxsize=None)
 def allowed_dirs(pos):
-    """Directions that do not point off the grid from this position."""
+    """Directions that do not point off the grid from this position. Cached:
+    there are only 45 possible positions and this is called extremely often
+    during backtracking search."""
     col, row = pos
     dirs = set(DIRS)
     if col == 0:
@@ -75,7 +79,7 @@ def allowed_dirs(pos):
         dirs.discard('S')
     if row == NROWS:
         dirs.discard('N')
-    return dirs
+    return frozenset(dirs)
 
 
 def parse_dirs(s):
@@ -112,12 +116,17 @@ def cell_type(dirs):
     raise ValueError(f"Invalid direction set (size {n}): {dirs}")
 
 
+@lru_cache(maxsize=None)
 def orientations_for_type(ctype, allowed):
-    """All direction-subsets of `allowed` that realize cell type `ctype`."""
-    allowed = set(allowed)
+    """All direction-subsets of `allowed` that realize cell type `ctype`.
+    `allowed` must be a frozenset (hashable) -- cached, since across the whole
+    board there are only ~9 distinct `allowed` shapes (corners/edges/interior)
+    and this was previously being recomputed (including an itertools.combinations
+    call) on every single domain query during backtracking search."""
+    allowed = frozenset(allowed)
     out = []
     if ctype == 'X':
-        if allowed == set(DIRS):
+        if allowed == frozenset(DIRS):
             out.append(frozenset(DIRS))
     elif ctype == 'D':
         for d in allowed:
@@ -136,7 +145,7 @@ def orientations_for_type(ctype, allowed):
             out.append(frozenset(combo))
     else:
         raise ValueError(ctype)
-    return out
+    return tuple(out)  # tuple, not list -- safe to share the cached result
 
 
 # ---------------------------------------------------------------------------
