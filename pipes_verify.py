@@ -72,6 +72,26 @@ def domain_for(pos, grid, piece_pos, free_remaining):
 _ENTRY_SET = frozenset(_ENTRY_POSITIONS)
 
 
+def compute_frontier(grid, remaining_set):
+    """The actual dangling ends of the network(s) rooted at the entries: cells
+    not yet filled that some already-filled, entry-connected cell has already
+    declared (but not yet matched) a direction toward. Since every one of the
+    45 cells must end up connected to an entry, and a placed cell's
+    directions never change once set, restricting search to grow from here --
+    rather than filling arbitrary far-flung cells first -- means every single
+    placement's effect on the real global constraint is immediately
+    testable. Returns (entry_reach, frontier)."""
+    view = make_view(grid, {})  # piece_pos isn't used by bfs_from/adjacency
+    entry_reach = set(view.bfs_from(_ENTRY_POSITIONS).keys())
+    frontier = set()
+    for p in entry_reach:
+        for d in grid[p]['dirs']:
+            nb = neighbor(p, d)
+            if nb is not None and nb in remaining_set:
+                frontier.add(nb)
+    return entry_reach, frontier
+
+
 def has_open_direction(pos, grid):
     """True if this cell has a declared direction pointing at a currently-unfilled
     neighbor -- i.e. it could still gain a NEW matched edge later."""
@@ -111,6 +131,96 @@ def local_component(pos, grid):
                 seen.add(nb)
                 stack.append(nb)
     return seen
+
+
+# --- global stub/loop budget --------------------------------------------------
+# The pool's total declared connections across all 45 cells (including the 3
+# fixed ones) is fixed at 89 (1*4 [X] + 11*3 [T, 8 pool + 3 fixed] + 7*2 [I]
+# + 12*2 [L] + 14*1 [D]). Each complete connection consumes 2 of these
+# declared "ends", so at most floor(89/2) = 44 complete connections can ever
+# exist -- at least 1 declared direction is always left unmatched (a "stub").
+# A connected spanning structure over 45 nodes needs >= 44 edges as one graph
+# or >= 43 as two (V - k, for k = 1 or 2 entry-rooted components -- k can't
+# exceed 2, since a 3rd component would have no entry). Combined with the 44
+# edge cap: one graph -> exactly 44 edges, 0 loops, exactly 1 stub; two
+# graphs -> either 43 edges (0 loops, 3 stubs) or 44 edges (1 loop in one of
+# the two, 1 stub). So across the WHOLE board, total loops <= 1 and total
+# stubs is always exactly 1 or 3 -- never 0, 2, or >= 4.
+#
+# Both counts are monotonic during search: a stub or loop, once confirmed
+# (both cells of a physical pair are placed, or an edge closes a cycle), can
+# never become "unconfirmed" by later placements (orientations never change
+# once set). So the moment either running count exceeds its cap, the branch
+# is provably dead, without waiting for the final leaf-level connectivity
+# check to discover the same thing much later.
+MAX_STUBS = 3
+MAX_LOOPS = 1
+
+
+def count_stubs_and_loops(grid):
+    """One-time O(|grid|) computation of the exact current edge/stub/loop
+    counts for an arbitrary grid (used to initialize the incremental counters
+    at the start of a search, since the starting grid may already contain
+    user placements or -- in the parallel path -- one pre-applied root move)."""
+    edges = 0
+    stubs = 0
+    for pos, cell in grid.items():
+        # Only check N/E from each cell so every unordered adjacent pair is
+        # examined exactly once (its S/W-side view from the other cell is
+        # the same pair, not a separate one).
+        for d in ('N', 'E'):
+            nb = neighbor(pos, d)
+            if nb is None or nb not in grid:
+                continue
+            pos_faces = d in cell['dirs']
+            nb_faces = OPPOSITE[d] in grid[nb]['dirs']
+            if pos_faces and nb_faces:
+                edges += 1
+            elif pos_faces != nb_faces:
+                stubs += 1
+    seen = set()
+    components = 0
+    for pos in grid:
+        if pos in seen:
+            continue
+        components += 1
+        seen |= local_component(pos, grid)
+    loops = edges - len(grid) + components
+    return edges, stubs, loops
+
+
+def stub_and_loop_deltas(pos, dirs, grid):
+    """How many NEW stubs and NEW loops would placing `pos` with `dirs` add,
+    given the CURRENT grid (which must NOT yet contain pos). Doesn't mutate
+    anything -- just computes the deltas for the caller to apply/reverse."""
+    matched_neighbors = []
+    stub_delta = 0
+    for d in ('N', 'S', 'E', 'W'):
+        nb = neighbor(pos, d)
+        if nb is None or nb not in grid:
+            continue
+        pos_faces = d in dirs
+        nb_faces = OPPOSITE[d] in grid[nb]['dirs']
+        if pos_faces and nb_faces:
+            matched_neighbors.append(nb)
+        elif pos_faces != nb_faces:
+            stub_delta += 1
+
+    # loop_delta = (edges added) - (distinct pre-existing components those
+    # edges touch): merging m separate trees plus a new node needs exactly m
+    # edges to stay loop-free; any of the k >= m actual edges beyond that
+    # each close exactly one new cycle. This holds regardless of whether the
+    # merged components already contained loops of their own (already
+    # reflected in the running total from earlier placements) -- see the
+    # cyclomatic-number argument (loops = edges - nodes + components) in the
+    # module docstring above.
+    seen_components = []
+    for nb in matched_neighbors:
+        if any(nb in comp for comp in seen_components):
+            continue
+        seen_components.append(local_component(nb, grid))
+    loop_delta = len(matched_neighbors) - len(seen_components)
+    return stub_delta, loop_delta
 
 
 def component_is_dead(comp, grid):
@@ -190,6 +300,21 @@ def _backfill_free_pieces(grid, piece_pos):
     return final_grid, final_piece_pos
 
 
+def _derive_frontier(entry_reach, grid, remaining_set):
+    """Cheap, LOCAL derivation of the frontier from an already-known entry_reach
+    set -- no graph traversal needed, just look at entry_reach cells' own
+    declared directions. This is what makes frontier-first search affordable:
+    entry_reach itself is maintained incrementally (see recurse() below)
+    rather than recomputed via a full-board BFS on every node."""
+    frontier = set()
+    for p in entry_reach:
+        for d in grid[p]['dirs']:
+            nb = neighbor(p, d)
+            if nb is not None and nb in remaining_set:
+                frontier.add(nb)
+    return frontier
+
+
 def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_budget):
     """The core backtracking engine, as a standalone top-level function (rather
     than a closure) so it's picklable and usable by both the single-process
@@ -198,15 +323,38 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
     nodes = [0]
     exhausted = [True]  # remains True only if the *entire* search tree is explored
 
+    # entry_reach is computed via a full BFS ONCE here, then maintained
+    # incrementally as the search adds/removes cells (see recurse()) --
+    # never recomputed from scratch again. This turns what used to be an
+    # O(cells filled so far) graph rebuild on every single node into an
+    # O(size of the newly connected chunk) update on every placement, which
+    # is what makes frontier-first search (see _derive_frontier) affordable
+    # rather than trading one bottleneck for a worse one.
+    entry_reach = set(make_view(grid, {}).bfs_from(_ENTRY_POSITIONS).keys())
+
+    # Initialize the global stub/loop counters from whatever's already in
+    # `grid` (could be just the 3 fixed cells, a partially-filled board from
+    # the REPL, or -- in the parallel path -- one pre-applied root move).
+    # This is a one-time O(|grid|) scan, not repeated per node.
+    _, stubs0, loops0 = count_stubs_and_loops(grid)
+    if stubs0 > MAX_STUBS or loops0 > MAX_LOOPS:
+        return VerifyResult('UNSAT', nodes=0, elapsed=0.0,
+                             note=f"The grid as given already has {stubs0} stub(s) (max {MAX_STUBS}) "
+                                  f"and {loops0} loop(s) (max {MAX_LOOPS}) -- provably unsolvable "
+                                  f"from the global connection-count budget, no search needed.")
+    stub_count = [stubs0]
+    loop_count = [loops0]
+
     def deadline_hit():
         return nodes[0] >= node_budget or (time.time() - start) > time_budget
 
-    def pick_variable(remaining):
-        # MRV: fewest domain options; tie-break: adjacent to a filled cell first
+    def pick_variable(candidates):
+        # MRV over the FRONTIER only (see _derive_frontier): fewest domain
+        # options; tie-break: adjacent to more filled cells first.
         best = None
         best_key = None
         best_dom = None
-        for pos in remaining:
+        for pos in candidates:
             dom = domain_for(pos, grid, piece_pos, free_remaining)
             if len(dom) == 0:
                 return pos, dom  # immediate failure signal
@@ -232,31 +380,110 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
                 return dict(grid), dict(piece_pos)
             return None
 
-        pos, dom = pick_variable(remaining)
+        remaining_set = set(remaining)
+        frontier = _derive_frontier(entry_reach, grid, remaining_set)
+        if not frontier:
+            # Every entry-connected cell's directions are already fully
+            # resolved (matched, or pointing at another already-decided
+            # cell) yet cells remain unfilled. Orientations never change once
+            # placed, so those cells can now NEVER be reached from either
+            # entry -- this is a proof, not a heuristic guess.
+            return None
+
+        pos, dom = pick_variable(frontier)
         nodes[0] += 1
         if not dom:
             return None  # dead end: no legal piece fits here
 
-        view = make_view(grid, piece_pos)
-        entry_reach = set(view.bfs_from(_ENTRY_POSITIONS).keys())
         dom = sorted(dom, key=lambda c: value_order_key(c, pos, grid, entry_reach))
 
         rest = [p for p in remaining if p != pos]
         for dirs, piece_choice in dom:
             ctype = cell_type(dirs)
+
+            # Compute the stub/loop deltas BEFORE inserting pos, since the
+            # delta computation needs to see pos's neighbors' PRE-existing
+            # component structure (see stub_and_loop_deltas' docstring).
+            stub_delta, loop_delta = stub_and_loop_deltas(pos, dirs, grid)
+
             grid[pos] = {'dirs': dirs, 'type': ctype, 'piece': piece_choice, 'fixed': False}
             if _is_placeholder(piece_choice):
                 free_remaining[ctype] -= 1
             else:
                 piece_pos[piece_choice] = pos
+            stub_count[0] += stub_delta
+            loop_count[0] += loop_delta
 
-            ok_local = not any_dead_component_nearby(pos, grid)
+            # Incrementally extend entry_reach: pos was chosen specifically
+            # because some entry-connected cell already had an open
+            # direction pointing at it, but this orientation might not
+            # actually reciprocate (a legal, if connectivity-wasting, choice)
+            # -- or it might also happen to bridge in some other already-
+            # filled-but-not-yet-entry-connected chunk via one of its OTHER
+            # declared directions. `local_component` is a flood-fill bounded
+            # to the connected chunk pos ends up in, so this stays cheap
+            # (proportional to that chunk's size) regardless of how large
+            # the rest of the board's filled region has grown.
+            comp = local_component(pos, grid)
+            if comp & entry_reach:
+                newly_added = comp - entry_reach
+                entry_reach.update(newly_added)
+            else:
+                newly_added = frozenset()
+
+            # Dead-component check, reusing `comp` (already computed above for
+            # entry_reach tracking) instead of recomputing it a second time --
+            # this used to call any_dead_component_nearby(), which
+            # independently recomputed local_component(pos, ...) as its own
+            # first step. Only pos's spatial neighbors NOT already part of
+            # `comp` need a fresh component lookup (a neighbor already in
+            # `comp` is, by definition, already covered by the check above).
+            ok_local = not component_is_dead(comp, grid)
+            if ok_local and (stub_count[0] > MAX_STUBS or loop_count[0] > MAX_LOOPS):
+                # Global connection-count budget blown: the pool only has
+                # enough declared connections for <= MAX_STUBS stubs and
+                # <= MAX_LOOPS loop across the WHOLE finished board (see the
+                # module-level comment above MAX_STUBS). Both counts are
+                # monotonic, so once either is exceeded here, no amount of
+                # further placement can bring it back down -- dead branch.
+                ok_local = False
+            if ok_local:
+                for d in ('N', 'S', 'E', 'W'):
+                    nb = neighbor(pos, d)
+                    if nb is not None and nb in grid and nb not in comp:
+                        if component_is_dead(local_component(nb, grid), grid):
+                            ok_local = False
+                            break
+
+            if ok_local:
+                # Restricting variable choice to the frontier means we no
+                # longer scan every OTHER remaining cell's domain on every
+                # node (that used to be a side effect of full-board MRV) --
+                # so a cell far from the frontier whose domain just became
+                # empty wouldn't get caught until it eventually joins the
+                # frontier, much later. Domain-emptiness for some OTHER cell
+                # requires BOTH no free pieces of a compatible type left AND
+                # no compatible constrained piece left either -- so the only
+                # moment this can newly become true is when this type's free
+                # pool JUST hit zero (whether by consuming the last free
+                # piece of it, or by placing a constrained piece of a type
+                # whose free pool was already exhausted). That's rare and
+                # precisely identifiable, so re-scan only then, not on every
+                # node, to keep the strong forward-checking without paying
+                # for it constantly.
+                if free_remaining[ctype] == 0:
+                    if any(len(domain_for(p, grid, piece_pos, free_remaining)) == 0 for p in rest):
+                        ok_local = False
+
             if ok_local:
                 res = recurse(rest)
                 if res is not None:
                     return res
 
             # undo
+            entry_reach.difference_update(newly_added)
+            stub_count[0] -= stub_delta
+            loop_count[0] -= loop_delta
             if _is_placeholder(piece_choice):
                 free_remaining[ctype] += 1
             else:
@@ -320,11 +547,18 @@ def _apply_candidate(grid, piece_pos, free_remaining, remaining, pos, dirs, piec
 
 
 def _pick_root_variable(grid, piece_pos, free_remaining, remaining):
+    """Same frontier-restricted MRV as the inner search's pick_variable (see
+    compute_frontier), used to choose a sensible, relevant split point for
+    verify_parallel's root-level parallelism. Returns (pos, dom, frontier_was_empty)."""
+    remaining_set = set(remaining)
+    entry_reach, frontier = compute_frontier(grid, remaining_set)
+    if not frontier:
+        return None, [], True
     best, best_key, best_dom = None, None, None
-    for pos in remaining:
+    for pos in frontier:
         dom = domain_for(pos, grid, piece_pos, free_remaining)
         if len(dom) == 0:
-            return pos, dom
+            return pos, dom, False
         n_filled_neighbors = sum(
             1 for d in ('N', 'S', 'E', 'W')
             if (nb := neighbor(pos, d)) is not None and nb in grid
@@ -332,7 +566,7 @@ def _pick_root_variable(grid, piece_pos, free_remaining, remaining):
         key = (len(dom), -n_filled_neighbors)
         if best_key is None or key < best_key:
             best_key, best, best_dom = key, pos, dom
-    return best, best_dom
+    return best, best_dom, False
 
 
 def _worker_search(args):
@@ -398,10 +632,26 @@ def verify_parallel(state, node_budget=200000, time_budget=20.0, workers=4):
     """
     grid, piece_pos, free_remaining, unfilled = _initial_search_inputs(state)
 
+    _, stubs0, loops0 = count_stubs_and_loops(grid)
+    if stubs0 > MAX_STUBS or loops0 > MAX_LOOPS:
+        return VerifyResult('UNSAT', nodes=0, elapsed=0.0,
+                             note=f"The grid as given already has {stubs0} stub(s) (max {MAX_STUBS}) "
+                                  f"and {loops0} loop(s) (max {MAX_LOOPS}) -- provably unsolvable "
+                                  f"from the global connection-count budget, no search needed.")
+
     if workers <= 1 or not unfilled:
         return _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_budget)
 
-    pos, dom = _pick_root_variable(grid, piece_pos, free_remaining, unfilled)
+    pos, dom = None, None
+    root_pos, root_dom, frontier_empty = _pick_root_variable(grid, piece_pos, free_remaining, unfilled)
+    if frontier_empty:
+        return VerifyResult('UNSAT', nodes=0, elapsed=0.0,
+                             note="The entry-connected network(s) are already fully sealed (every "
+                                  "declared direction from every entry-reachable cell is matched or "
+                                  "points at another already-decided cell), yet cells remain unfilled. "
+                                  "Placed orientations never change, so this is provably unsolvable "
+                                  "-- no search needed.")
+    pos, dom = root_pos, root_dom
     if not dom:
         return VerifyResult('UNSAT', nodes=0, elapsed=0.0,
                              note="No legal piece fits the most-constrained empty cell -- "

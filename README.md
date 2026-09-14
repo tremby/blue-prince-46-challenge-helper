@@ -147,7 +147,66 @@ detected immediately rather than only once the whole board is filled in and the 
 check finally runs. (I confirmed this catches cases the old single-cell check missed — see the
 sealed-2-cell-pair example I tested directly.)
 
+**Search from the entries outward, not from an arbitrary cell:** every one of the 45 cells must end
+up connected to an entry, so the search now restricts *which cell to fill next* to the actual
+dangling ends of the network — unfilled cells that some already-placed, entry-connected cell has
+already declared (but not yet matched) a direction toward (`compute_frontier` / `_derive_frontier`).
+Previously, MRV would happily go fill in a highly-constrained cell on the far side of the board
+before it had any established link to either entry, potentially spending a lot of search effort on
+a region that later turns out to be unreachable anyway. Restricting to the frontier means every
+placement immediately either extends the real network or gets caught by the dead-component check —
+there's no way to build disconnected islands. Two things make this affordable rather than trading
+one bottleneck for another:
+- `entry_reach` (the set of cells currently reachable from an entry) is maintained *incrementally* —
+  extended by a cheap, size-bounded flood-fill after each placement and rolled back exactly on
+  backtrack — rather than recomputed via a full-board BFS on every node like the earlier version did.
+- Full-board MRV (scanning every remaining cell's domain to catch one that just became impossible)
+  is now only re-triggered at the specific moment a free-piece type's pool hits zero — the only
+  moment some *other*, non-frontier cell's domain could newly become empty — instead of unconditionally
+  on every node.
+
+One consequence is dramatic enough to demonstrate directly: if the entry-connected network becomes
+fully sealed (every declared direction from every entry-reachable cell is either matched or points at
+another already-decided cell) while cells remain unfilled elsewhere, that's now detected as an
+instant, zero-search proof of `UNSAT` — no backtracking needed at all, since placed orientations never
+change once set. I tested this directly: a hand-built board where C1 and B8 are each boxed into a
+6-cell dead island came back `UNSAT` in 0 search nodes and effectively 0 time, on both `verify` and
+`verify_parallel`. The honest tradeoff is that the per-node cost is a bit higher now (component
+flood-fills instead of O(1) neighbor checks), so raw nodes/sec is somewhat lower than the pre-frontier
+version — but the search finds real answers (or proves impossibility) in dramatically fewer total
+nodes for anything where connectivity is the binding constraint, which is the whole puzzle.
+
+**Global stub/loop connection-count budget (your derivation):** the pool's total declared
+connections across all 45 cells is fixed at 89 (1×4 [X] + 11×3 [T, 8 pool + 3 fixed] + 7×2 [I] +
+12×2 [L] + 14×1 [D]). Each complete connection consumes 2 of these declared "ends", so at most
+⌊89/2⌋ = 44 complete connections can ever exist — at least 1 declared direction is always left
+unmatched (a "stub"). A connected spanning structure over 45 nodes needs ≥44 edges as one graph or
+≥43 as two (V − k, and k can't exceed 2 since a 3rd component would have no entry). Combined with
+the 44-edge cap: one graph → exactly 44 edges, 0 loops, exactly 1 stub; two graphs → either 43 edges
+(0 loops, 3 stubs) or 44 edges (1 loop in one of the two, 1 stub). So across the whole board, total
+loops is always ≤1 and total stubs is always exactly 1 or 3 — never 0, 2, or ≥4.
+
+Both counts are monotonic during search — a confirmed stub or loop never un-confirms, since
+orientations never change once placed — so `count_stubs_and_loops()` initializes the running totals
+once (from whatever's already on the board: just the 3 fixed cells, a partially-filled REPL session,
+or one pre-applied root move in the parallel path), and `stub_and_loop_deltas()` cheaply computes how
+many *new* stubs/loops each candidate placement would add (using the same component-flood-fill
+machinery already in place for the frontier/dead-component tracking, via the standard
+edges − nodes + components identity for the loop count). The moment either running total would
+exceed its cap, the branch is rejected immediately — and if the *starting* grid already violates the
+budget (say, from earlier REPL placements), `verify`/`verify_parallel` prove `UNSAT` in zero search
+nodes before even beginning.
+
+I verified this rigorously before trusting it: unit tests of the counting/delta functions against
+hand-built grids (including a case where a single placement closes multiple loops at once), a
+differential test that temporarily asserted the incrementally-maintained counters matched a full
+recount from scratch at *every single node* of two real searches (including backtracking, and the
+multi-process path) with zero mismatches, and an instrumented run showing this check firing roughly
+5× more often than the existing dead-component check over the same search — real, substantial
+pruning power, not a marginal addition.
+
 **Memoization:** true state memoization (a transposition table keyed on board state) isn't a good
+
 fit here — the state space of "which specific piece sits where" is astronomically large and branches
 essentially never revisit the same state, so a hash table would cost more than it'd ever save. What
 *is* memoized is the small set of pure geometric facts above (orientations, allowed directions,
