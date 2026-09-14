@@ -330,6 +330,8 @@ def cmd_apply(state, args):
             return
     print(f"Applied all {applied} placement(s) from the last verify solution.")
 
+    cmd_show(state, [])
+
 
 def serialize(state):
     data = {'placed': []}
