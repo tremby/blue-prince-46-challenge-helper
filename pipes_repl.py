@@ -58,9 +58,23 @@ Commands:
                                                                the free piece
                                                                'elb', returning
                                                                the old one)
-  clear <cell>                  Remove whatever is placed at <cell> and return
-                                it to the pool (fixed cells can't be cleared).
-  undo                          Undo the last placement, replacement, or clear.
+  clear [target...]             Remove one or more pieces and return them to
+                                the pool. Each target is EITHER a cell
+                                reference (e.g. A5) OR a piece name, short or
+                                long (e.g. gar / garden) -- mix and match
+                                freely, any number. With NO arguments, clears
+                                the entire grid (fixed cells kept). A multi-
+                                target or clear-everything call is invalid
+                                atomically -- if any target can't be cleared,
+                                NOTHING is cleared -- and undoes as a single
+                                step no matter how many cells it touched.
+                                Example: clear A5
+                                Example: clear A5 gar B2 nibend
+                                Example: clear             (wipes everything)
+  undo                          Undo the last change as a single step, even
+                                if it touched many cells at once (apply, a
+                                multi-target clear, or clear-everything all
+                                count as one step here).
   show                          Print the grid.
   status                        Show pool counts by type (free remaining /
                                 constrained placed & pending).
@@ -92,19 +106,22 @@ Commands:
                                 (provably impossible), or UNKNOWN (budget ran
                                 out first).
   apply                          Commit the step list from the last successful
-                                'verify' straight to the grid. Invalidated by
-                                any place/clear/undo done since -- run
-                                'verify' again first if you've changed
-                                anything.
+                                'verify' straight to the grid, as a single
+                                undoable step no matter how many cells it
+                                fills in. Invalidated by any place/clear/undo
+                                done since -- run 'verify' again first if
+                                you've changed anything.
   save <file>                   Save current state to a JSON file.
   load <file>                   Load state from a JSON file.
   help                          Show this text.
   quit / exit                   Leave.
 
 Line editing: arrow keys, Ctrl-A/E, Ctrl-R search, and command history across
-sessions all work automatically (via the standard `readline` module). Press
-Tab to complete command names, cell references (e.g. C1..E9), direction
-words, and piece names (short codes and long aliases).
+sessions all work automatically (via the standard `readline` module). Tab
+completion knows which argument you're on for each command (e.g. 'place's
+first argument only offers cells, 'clear' offers cells and piece names for
+every argument, 'pieces' only offers its filter words) rather than dumping
+every kind of word at every position.
 """
 
 
@@ -138,21 +155,78 @@ def cmd_place(state, args):
     cmd_show(state, [])
 
 
+def _resolve_clear_target(state, token):
+    """A token is a grid reference if it's exactly 2 characters (every valid
+    cell reference is exactly 1 column letter + 1 digit, since rows are 1-9);
+    otherwise it's a piece name (short code or long alias). Piece names are
+    never 2 characters, so there's no ambiguity. Raises ValueError with a
+    clear reason if the target can't be cleared; never mutates state."""
+    if len(token) == 2:
+        pos = parse_cell(token)
+        if pos not in state.grid:
+            raise ValueError(f"{cell_str(pos)} is already empty.")
+        if state.grid[pos]['fixed']:
+            raise ValueError(f"{cell_str(pos)} is a fixed cell and cannot be cleared.")
+        return pos
+    short = resolve_piece(token)
+    if short not in state.piece_pos:
+        raise ValueError(f"{token} ({short}) is not currently placed anywhere.")
+    pos = state.piece_pos[short]
+    if state.grid[pos]['fixed']:
+        raise ValueError(f"{token} is a fixed piece and cannot be cleared.")
+    return pos
+
+
 def cmd_clear(state, args):
     if not args:
-        print("Usage: clear <cell>")
+        targets = [pos for pos, c in state.grid.items() if not c['fixed']]
+        if not targets:
+            print("Nothing to clear -- the grid only has the fixed cells on it.")
+            return
+        with state.batch():
+            for pos in targets:
+                state.clear(pos)
+        print(f"Cleared the entire grid: {len(targets)} cell(s) returned to the pool "
+              f"(fixed cells kept). Undo reverts all of it in one step.")
         return
-    pos = parse_cell(args[0])
-    prev = state.clear(pos)
-    print(f"Cleared {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])} "
-          f"[{_piece_tag(prev['piece'])}]. Returned to the pool.")
+
+    # Resolve (and validate) every target BEFORE clearing anything, so a bad
+    # argument anywhere in the list fails the whole command instead of
+    # leaving a partially-cleared grid.
+    resolved = []
+    seen = set()
+    for tok in args:
+        pos = _resolve_clear_target(state, tok)
+        if pos in seen:
+            raise ValueError(f"{tok!r} refers to {cell_str(pos)}, which is already "
+                              f"targeted by another argument in this command.")
+        seen.add(pos)
+        resolved.append((tok, pos))
+
+    with state.batch():
+        cleared = []
+        for tok, pos in resolved:
+            prev = state.clear(pos)
+            cleared.append((pos, prev))
+
+    if len(cleared) == 1:
+        pos, prev = cleared[0]
+        print(f"Cleared {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])} "
+              f"[{_piece_tag(prev['piece'])}]. Returned to the pool.")
+    else:
+        summary = ", ".join(f"{cell_str(pos)} [{prev['piece']}]" for pos, prev in cleared)
+        print(f"Cleared {len(cleared)} cell(s) in one step: {summary}. Returned to the pool.")
 
     cmd_show(state, [])
 
 
 def cmd_undo(state, args):
-    pos = state.undo()
-    print(f"Undid last change at {cell_str(pos)}.")
+    positions = state.undo()
+    if len(positions) == 1:
+        print(f"Undid last change at {cell_str(positions[0])}.")
+    else:
+        cells = ", ".join(cell_str(p) for p in positions)
+        print(f"Undid last change ({len(positions)} cell(s) in one step): {cells}.")
 
     cmd_show(state, [])
 
@@ -320,15 +394,17 @@ def cmd_apply(state, args):
               "grid in between -- any place/clear/undo invalidates the pending plan).")
         return
     applied = 0
-    for step in plan:
-        try:
-            state.place(step['pos'], step['dirs'], step['piece'])
-            applied += 1
-        except Exception as e:
-            print(f"Stopped after applying {applied}/{len(plan)} placements: {e}")
-            print("(The grid may have changed since 'verify' ran -- run 'verify' again for a fresh plan.)")
-            return
-    print(f"Applied all {applied} placement(s) from the last verify solution.")
+    with state.batch():
+        for step in plan:
+            try:
+                state.place(step['pos'], step['dirs'], step['piece'])
+                applied += 1
+            except Exception as e:
+                print(f"Stopped after applying {applied}/{len(plan)} placements: {e}")
+                print("(The grid may have changed since 'verify' ran -- run 'verify' again for a fresh plan.)")
+                return
+    print(f"Applied all {applied} placement(s) from the last verify solution "
+          f"(undo reverts all of it in one step).")
 
     cmd_show(state, [])
 
@@ -394,22 +470,73 @@ CONTROL_WORDS = ['help', 'h', '?', 'quit', 'exit', 'q']
 COMMAND_WORDS = sorted(set(DISPATCH.keys()) | set(CONTROL_WORDS))
 DIRECTION_WORDS = ['N', 'S', 'E', 'W', 'up', 'down', 'left', 'right', 'U', 'D', 'L', 'R']
 CELL_WORDS = [f"{c}{r}" for r in range(1, NROWS + 1) for c in COLS]
-FILTER_WORDS = ['fixed', 'constrained', 'free', 'placed', 'unplaced']
-ARG_VOCAB = sorted(set(DIRECTION_WORDS + CELL_WORDS + FILTER_WORDS + ALL_PIECE_TOKENS), key=str.lower)
+FILTER_WORDS = ['fixed', 'constrained', 'free', 'placed', 'unplaced', 'x', 't', 'i', 'l', 'd']
+# Fixed pieces (org/zen/gat) can never be manually placed or cleared -- they're
+# always pre-placed and rejected outright -- so leave them out of these two
+# completion pools rather than ever suggesting a guaranteed-to-fail token.
+POOL_PIECE_TOKENS = sorted(
+    {short for short, p in PIECES.items() if p.role != PieceRole.FIXED}
+    | {p.long for p in PIECES.values() if p.role != PieceRole.FIXED}
+)
+CELL_OR_PIECE_WORDS = CELL_WORDS + POOL_PIECE_TOKENS
+PLACE_ARG_WORDS = DIRECTION_WORDS + POOL_PIECE_TOKENS  # dirs and/or the trailing piece token
+
+# Per-command completion: given the 0-based index of the argument currently
+# being typed (0 = the first word after the command), return the vocabulary
+# to offer. A command not listed here (or an index-function returning [])
+# offers no word-completions for that slot -- e.g. 'verify's numeric
+# arguments, or 'save'/'load's filenames, which aren't in any of our
+# vocabularies anyway.
+_CELL_ONLY_FIRST = lambda idx: CELL_WORDS if idx == 0 else []
+_NO_ARGS = lambda idx: []
+_COMPLETION_SPECS = {
+    'place': lambda idx: CELL_WORDS if idx == 0 else PLACE_ARG_WORDS,
+    'p':     lambda idx: CELL_WORDS if idx == 0 else PLACE_ARG_WORDS,
+    'clear': lambda idx: CELL_OR_PIECE_WORDS,
+    'x':     lambda idx: CELL_OR_PIECE_WORDS,
+    'info':  _CELL_ONLY_FIRST,
+    'i':     _CELL_ONLY_FIRST,
+    'dist':  _CELL_ONLY_FIRST,
+    'pieces': lambda idx: FILTER_WORDS,
+    'cells':  lambda idx: FILTER_WORDS,
+    'undo': _NO_ARGS, 'u': _NO_ARGS,
+    'show': _NO_ARGS, 's': _NO_ARGS,
+    'status': _NO_ARGS, 'st': _NO_ARGS,
+    'check': _NO_ARGS, 'c': _NO_ARGS,
+    'verify': _NO_ARGS, 'v': _NO_ARGS,
+    'apply': _NO_ARGS, 'a': _NO_ARGS,
+    'save': _NO_ARGS,
+    'load': _NO_ARGS,
+    'help': _NO_ARGS, 'h': _NO_ARGS, '?': _NO_ARGS,
+    'quit': _NO_ARGS, 'exit': _NO_ARGS, 'q': _NO_ARGS,
+}
 
 
 def _make_completer():
-    """Tab-completion: command names at the start of the line, cell refs /
-    direction words / piece names / filter words anywhere after that."""
+    """Tab-completion that knows which command is being typed and which
+    argument slot the cursor is in, and only offers words relevant to that
+    specific slot -- e.g. 'place's first argument completes cell references
+    only, 'info'/'dist' never offer anything past their one argument, and
+    'clear' offers cell references AND piece names for every slot (since it
+    now takes any mixture of either, in any number)."""
     def completer(text, state_idx):
         line = readline.get_line_buffer()
         begidx = readline.get_begidx()
         before = line[:begidx]
-        if before.strip() == '':
+        try:
+            tokens = shlex.split(before)
+        except ValueError:
+            tokens = before.split()  # unbalanced quote while mid-typing -- best effort
+
+        if not tokens:
             pool = COMMAND_WORDS
         else:
-            pool = ARG_VOCAB
-        matches = [w for w in pool if w.lower().startswith(text.lower())]
+            cmd = tokens[0].lower()
+            arg_index = len(tokens) - 1  # tokens[0] is the command; this new word is the next arg
+            spec = _COMPLETION_SPECS.get(cmd, _NO_ARGS)
+            pool = spec(arg_index)
+
+        matches = sorted({w for w in pool if w.lower().startswith(text.lower())}, key=str.lower)
         if state_idx < len(matches):
             return matches[state_idx]
         return None

@@ -11,11 +11,20 @@ No dependencies beyond the Python 3 standard library.
 ### Line editing
 
 Arrow keys (left/right to edit, up/down for command history), Ctrl-A/E,
-Ctrl-R reverse search, and Tab-completion (command names, cell references,
-direction words, piece names — both short codes and long aliases) all work
-out of the box on Linux/macOS via the standard `readline` module -- no setup
-needed. Command history also persists across sessions in
-`~/.pipes_solver_history`.
+Ctrl-R reverse search, and Tab-completion all work out of the box on
+Linux/macOS via the standard `readline` module -- no setup needed. Command
+history also persists across sessions in `~/.pipes_solver_history`.
+
+Tab-completion is context-aware: it knows which command you're typing and
+which argument slot the cursor is in, and only offers words relevant to that
+specific slot -- `place`'s first argument completes cell references only,
+its later arguments offer direction words and piece names (but never the 3
+fixed pieces, which can't be manually placed anyway), `clear` offers cell
+references *and* piece names for every argument (since it takes any mixture
+of either), `info`/`dist` never offer anything past their one argument, and
+`pieces` only offers its filter words. Commands that take no arguments
+(`undo`, `show`, `apply`, ...) don't clutter Tab with irrelevant suggestions
+either.
 
 On stock Windows Python, `readline` isn't in the standard library; the script
 falls back gracefully (everything still works, you just won't get history
@@ -74,12 +83,24 @@ place <cell> <dirs> <piece>    e.g. place A5 down gar
                                 ones. Use 'pieces' to browse what's available.
                                 If <cell> already holds a piece, it's REPLACED
                                 -- the old piece is returned to the pool first.
-clear <cell>                    Remove whatever's at <cell> and return it to
-                                the pool. (Fixed cells can't be cleared or
-                                replaced.)
-undo                            Reverts the last place, replace, or clear --
-                                including restoring whatever a replace/clear
-                                overwrote, in order.
+clear [target...]               Remove one or more pieces and return them to
+                                the pool. Each target is EITHER a cell
+                                reference (e.g. A5) OR a piece name, short or
+                                long (e.g. gar / garden) -- mix and match
+                                freely, in any number, in one call. With NO
+                                arguments, clears the ENTIRE grid (fixed cells
+                                kept). Validates every target before touching
+                                anything, so a bad target anywhere aborts the
+                                whole command with nothing cleared. Whether
+                                it's one cell or the whole board, one `undo`
+                                reverts it all as a single step.
+                                e.g. clear A5
+                                e.g. clear A5 gar B2 nibend
+                                e.g. clear             (wipes everything)
+undo                            Reverts the last change as a single step --
+                                including a whole `apply` or multi-target/
+                                clear-everything `clear`, no matter how many
+                                cells it touched.
 show                            ASCII-render the grid
 status                          pool counts by type: free remaining, constrained
                                 placed/pending
@@ -95,7 +116,7 @@ verify [nodes] [seconds]        real backtracking search to try to complete the 
                                 on SAT, prints an ordered list of place commands to get
                                 there from here, not just "yes it's possible"
 apply                           commit the step list from the last successful verify
-                                straight to the grid
+                                straight to the grid, as a single undoable step
 save <file> / load <file>       JSON snapshot of your placements
 ```
 

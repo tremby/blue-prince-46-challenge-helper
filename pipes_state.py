@@ -1,5 +1,6 @@
 from collections import deque
 import copy
+import contextlib
 from pipes_core import (
     COLS, NROWS, NCOLS, DIRS, DELTA, OPPOSITE, CW,
     parse_cell, cell_str, all_cells, neighbor, allowed_dirs, parse_dirs,
@@ -16,10 +17,18 @@ class PuzzleState:
         # grid[pos] = {'dirs': frozenset, 'type': str, 'piece': short_id, 'fixed': bool}
         self.grid = {}
         self.piece_pos = {}          # short piece id -> pos, for EVERY placed piece (fixed + pool)
-        # history is a stack of actions: {'pos': pos, 'prev': entry_or_None, 'new': entry_or_None}
-        # 'prev' is the cell entry that occupied pos before this action (None if it was empty).
-        # 'new' is the cell entry that occupies pos after this action (None if this action cleared it).
+        # history is a stack of FRAMES; each frame is a list of one or more
+        # raw actions {'pos': pos, 'prev': entry_or_None, 'new': entry_or_None}.
+        # A frame normally holds exactly one action (an ordinary place/clear),
+        # but operations that touch multiple cells at once (apply, a
+        # multi-target clear, clear-everything) record all of their actions
+        # into ONE shared frame via the batch() context manager below, so a
+        # single undo() reverts the whole operation in one step.
+        # 'prev' is the cell entry that occupied pos before an action (None
+        # if it was empty). 'new' is the cell entry after it (None if the
+        # action cleared it).
         self.history = []
+        self._batch_stack = []       # supports nested batch() calls
         # set by cmd_verify when it finds a SAT witness; a list of steps the
         # REPL's 'apply' command can commit. Invalidated on any further
         # mutation (place/clear/undo) so a stale plan can't silently be
@@ -28,6 +37,33 @@ class PuzzleState:
         for short, pdef in FIXED_PIECES.items():
             self.grid[pdef.pos] = {'dirs': pdef.dirs, 'type': pdef.type, 'piece': short, 'fixed': True}
             self.piece_pos[short] = pdef.pos
+
+    # ---------------- batching (single-undo multi-cell operations) ----------------
+
+    @contextlib.contextmanager
+    def batch(self):
+        """Group every place()/clear() call made inside this `with` block into
+        a single history frame, so one undo() reverts all of them together.
+        Safe to call with zero actions inside (nothing gets recorded then) and
+        safe if an exception propagates out partway through (whatever
+        succeeded before the exception is still recorded as one frame, since
+        it already happened -- only future actions are prevented, undo isn't
+        retroactive)."""
+        frame = []
+        self._batch_stack.append(frame)
+        try:
+            yield frame
+        finally:
+            self._batch_stack.pop()
+            if frame:
+                self.history.append(frame)
+            self.pending_plan = None
+
+    def _record_action(self, action):
+        if self._batch_stack:
+            self._batch_stack[-1].append(action)
+        else:
+            self.history.append([action])
 
     # ---------------- pool accounting ----------------
 
@@ -106,7 +142,7 @@ class PuzzleState:
         new_entry = {'dirs': dirs, 'type': ctype, 'piece': short, 'fixed': False}
         self.grid[pos] = new_entry
         self.piece_pos[short] = pos
-        self.history.append({'pos': pos, 'prev': prev_copy, 'new': dict(new_entry)})
+        self._record_action({'pos': pos, 'prev': prev_copy, 'new': dict(new_entry)})
         self.pending_plan = None
         return prev_copy
 
@@ -120,23 +156,30 @@ class PuzzleState:
         prev_copy = dict(self.grid[pos])
         del self.piece_pos[prev_copy['piece']]
         del self.grid[pos]
-        self.history.append({'pos': pos, 'prev': prev_copy, 'new': None})
+        self._record_action({'pos': pos, 'prev': prev_copy, 'new': None})
         self.pending_plan = None
         return prev_copy
 
     def undo(self):
+        """Reverts the most recent history FRAME (which may hold one action,
+        for an ordinary place/clear, or several, for a batched operation like
+        apply or a multi-target clear) as a single step. Returns the list of
+        positions touched, in the order they were reverted."""
         if not self.history:
             raise ValueError("Nothing to undo.")
-        action = self.history.pop()
-        pos = action['pos']
-        if action['new'] is not None:
-            del self.piece_pos[action['new']['piece']]
-            del self.grid[pos]
-        if action['prev'] is not None:
-            self.grid[pos] = dict(action['prev'])
-            self.piece_pos[action['prev']['piece']] = pos
+        frame = self.history.pop()
+        positions = []
+        for action in reversed(frame):
+            pos = action['pos']
+            if action['new'] is not None:
+                del self.piece_pos[action['new']['piece']]
+                del self.grid[pos]
+            if action['prev'] is not None:
+                self.grid[pos] = dict(action['prev'])
+                self.piece_pos[action['prev']['piece']] = pos
+            positions.append(pos)
         self.pending_plan = None
-        return pos
+        return positions
 
     def remaining_cells(self):
         return [p for p in all_cells() if p not in self.grid]
@@ -522,3 +565,4 @@ class PuzzleState:
 
     def restore(self, snap):
         self.grid, self.piece_pos, self.history = copy.deepcopy(snap)
+        self._batch_stack = []
