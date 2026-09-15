@@ -274,6 +274,15 @@ for _s, _p in PIECES.items():
 _conflicts = {k: v for k, v in _alias_owners.items() if len(v) > 1}
 assert not _conflicts, f"ambiguous piece alias(es), shared by more than one piece: {_conflicts}"
 
+# A piece name (short or long) must never collide with a direction word,
+# since the REPL classifies a bare token as a cell/direction/piece purely by
+# what it looks like (not by position) to support order-independent `place`
+# arguments -- see pipes_repl.py's _classify_place_token.
+_direction_words = set(DIR_ALIASES.keys()) | {'UP', 'DOWN', 'LEFT', 'RIGHT'}
+_piece_direction_collisions = sorted(_alias_owners.keys() & {w.lower() for w in _direction_words})
+assert not _piece_direction_collisions, \
+    f"piece name(s) collide with a direction word, breaking order-independent parsing: {_piece_direction_collisions}"
+
 FIXED_PIECES = {s: p for s, p in PIECES.items() if p.role == PieceRole.FIXED}
 CONSTRAINED_PIECES = {s: p for s, p in PIECES.items() if p.role == PieceRole.CONSTRAINED}
 FREE_PIECES = {s: p for s, p in PIECES.items() if p.role == PieceRole.FREE}

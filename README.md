@@ -15,15 +15,19 @@ Ctrl-R reverse search, and Tab-completion all work out of the box on
 Linux/macOS via the standard `readline` module -- no setup needed. Command
 history also persists across sessions in `~/.pipes_solver_history`.
 
-Tab-completion is context-aware: it knows which command you're typing and
-which argument slot the cursor is in, and only offers words relevant to that
-specific slot -- `place`'s first argument completes cell references only,
-its later arguments offer direction words and piece names (but never the 3
-fixed pieces, which can't be manually placed anyway), `clear` offers cell
-references *and* piece names for every argument (since it takes any mixture
-of either), `info`/`dist` never offer anything past their one argument, and
-`pieces` only offers its filter words. Commands that take no arguments
-(`undo`, `show`, `apply`, ...) don't clutter Tab with irrelevant suggestions
+Tab-completion is context-aware: for each command, it looks at what's
+*already been typed* (not just how many arguments) and only offers what's
+still relevant. `place`'s arguments can come in any order (see below), so its
+completion tracks which categories are still missing: cell references are
+offered until one's given, piece names only once a direction has been given
+(a piece can never legally be the first thing typed, and the 3 fixed pieces
+are never offered since they can't be manually placed anyway), and direction
+words are always offered since more than one can be given. `clear` offers
+cell references *and* piece names for every argument (it takes any mixture of
+either, in any order). `info`/`dist` never offer anything past their one
+argument, and `pieces` only offers its filter words. Commands that take no
+arguments (`undo`, `show`, `apply`, ...) don't clutter Tab with irrelevant
+suggestions
 either.
 
 On stock Windows Python, `readline` isn't in the standard library; the script
@@ -69,12 +73,43 @@ replacing that block is enough. There's a sanity assertion at import time that t
 counts still match the puzzle spec (1/8/7/12/14), so a typo there fails loudly instead of silently
 producing a broken pool.
 
+## Order-independent `place`
+
+`place`'s three kinds of argument -- a cell reference, one or more directions,
+and a piece name -- can be given in any order, not just `<cell> <dirs>
+<piece>`. Each argument is classified by what it looks like, not by its
+position:
+
+- **Cell reference**: exactly 2 characters, a column letter followed by a
+  digit (e.g. `A5`). Case-insensitive.
+- **Piece name**: resolves via the piece registry (a short code or long
+  alias). Never 2 characters, so it can't be confused with a cell reference.
+- **Direction**: one of the fixed set `N`/`S`/`E`/`W` (or `up`/`down`/`left`/
+  `right`/`U`/`D`/`L`/`R`), including a comma-joined or compact-letter
+  combination in a single argument (`N,E` or `NE`).
+
+There's an import-time sanity check in `pipes_core.py` guaranteeing no piece
+name (short or long) collides with a direction word, so this classification
+is never genuinely ambiguous for whatever roster is loaded -- if you swap in
+your real roster and accidentally give a piece the name `up` or `left`,
+you'll get a clear assertion error at startup rather than silent misbehavior.
+
+Validation happens after classifying every argument: `place` reports
+specifically what's wrong (no cell given, no direction given, more than one
+piece name given, a token that isn't recognized as any of the three, etc.)
+rather than a generic usage error, and -- like a normal placement -- nothing
+is applied to the grid unless the whole command is valid.
+
 ## Commands
 
 Type `help` inside the REPL for the full list. The core ones:
 
 ```
-place <cell> <dirs> <piece>    e.g. place A5 down gar
+place <cell> <dir...> <piece>  e.g. place A5 down gar
+                                e.g. place down gar A5      (same thing --
+                                cell/directions/piece can come in ANY ORDER;
+                                each argument is recognized by what it looks
+                                like -- see "order-independent place" below)
                                 e.g. place A5 down garden   (same thing -- short
                                 code or long alias, case-insensitive)
                                 e.g. place D4 N,E,S pol

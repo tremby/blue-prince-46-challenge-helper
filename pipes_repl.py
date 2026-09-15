@@ -39,19 +39,30 @@ ROLE_MARK = {PieceRole.FIXED: '#', PieceRole.CONSTRAINED: '*', PieceRole.FREE: '
 
 HELP = """
 Commands:
-  place <cell> <dirs> <piece>  Place a piece. dirs = combination of N,S,E,W
-                                (aliases up/down/left/right/U/D/L/R also work,
-                                comma or space separated, e.g. "N,E" or "up right").
-                                <piece> is required -- every cell has an
-                                identity now, so name the specific piece you're
-                                placing, by its short code or its long alias
-                                (case-insensitive). Use 'pieces' to browse
-                                available ones.
+  place <cell> <dir...> <piece>  Place a piece. The cell, direction(s), and
+                                piece name can be given in ANY ORDER -- each
+                                argument is recognized by what it looks like
+                                (a cell reference is exactly 2 characters, a
+                                piece name never is, and directions are their
+                                own fixed small set of words). dirs = a
+                                combination of N,S,E,W (aliases up/down/left/
+                                right/U/D/L/R also work, comma- or space-
+                                separated within one argument, e.g. "N,E" or
+                                "up right", or given as separate arguments).
+                                <piece> names its short code or long alias
+                                (case-insensitive) -- every cell has an
+                                identity, so name the specific piece you're
+                                placing. Use 'pieces' to browse available ones.
                                 If <cell> is already occupied (and not one of
                                 the fixed cells), it is REPLACED: the old
                                 occupant is returned to the pool first.
                                 Example: place A5 down gar
-                                Example: place A5 down garden      (same thing)
+                                Example: place down gar A5     (same thing --
+                                                                 order doesn't
+                                                                 matter)
+                                Example: place A5 down garden  (same thing --
+                                                                 short code or
+                                                                 long alias)
                                 Example: place D4 N,E,S pol
                                 Example: place A5 up elbow   (replaces whatever
                                                                was at A5 with
@@ -118,10 +129,11 @@ Commands:
 
 Line editing: arrow keys, Ctrl-A/E, Ctrl-R search, and command history across
 sessions all work automatically (via the standard `readline` module). Tab
-completion knows which argument you're on for each command (e.g. 'place's
-first argument only offers cells, 'clear' offers cells and piece names for
-every argument, 'pieces' only offers its filter words) rather than dumping
-every kind of word at every position.
+completion looks at what you've already typed for each command and only
+offers what's still relevant (e.g. for 'place', it won't suggest a cell once
+you've given one, and won't suggest piece names until you've given a
+direction, since a piece can never come first) rather than dumping every
+kind of word at every position.
 """
 
 
@@ -135,22 +147,82 @@ def _piece_tag(short):
     return f"{short} ({pdef.long})"
 
 
+def _classify_place_token(token):
+    """Classify a single `place` argument by what it LOOKS like, not by its
+    position, so the whole command can be order-independent. Returns
+    (kind, value) where kind is 'cell' (value=pos), 'dirs' (value=frozenset,
+    since one token can encode multiple directions e.g. "N,E" or "NE"),
+    'piece' (value=short id), or 'unknown' (value=the original token)."""
+    t = token.strip()
+    if len(t) == 2 and t[0].upper() in COLS and t[1].isdigit():
+        try:
+            return ('cell', parse_cell(t))
+        except ValueError:
+            pass
+    try:
+        return ('dirs', parse_dirs(t))
+    except ValueError:
+        pass
+    try:
+        return ('piece', resolve_piece(t))
+    except ValueError:
+        pass
+    return ('unknown', t)
+
+
 def cmd_place(state, args):
-    if len(args) < 3:
-        print("Usage: place <cell> <dirs...> <piece>")
+    if not args:
+        print("Usage: place <cell> <dir...> <piece>  (in any order)")
         return
-    pos = parse_cell(args[0])
-    piece_token = args[-1]
-    dir_tokens = args[1:-1]
-    dirs = parse_dirs(" ".join(dir_tokens))
-    prev = state.place(pos, dirs, piece_token)
-    short = resolve_piece(piece_token)
+
+    cell_val, extra_cells = None, []
+    piece_val, extra_pieces = None, []
+    dirs_accum = set()
+    unknown = []
+
+    for tok in args:
+        kind, val = _classify_place_token(tok)
+        if kind == 'cell':
+            if cell_val is None:
+                cell_val = val
+            else:
+                extra_cells.append(tok)
+        elif kind == 'dirs':
+            dirs_accum |= val
+        elif kind == 'piece':
+            if piece_val is None:
+                piece_val = val
+            else:
+                extra_pieces.append(tok)
+        else:
+            unknown.append(tok)
+
+    problems = []
+    if unknown:
+        problems.append(f"don't recognize {', '.join(map(repr, unknown))} as a cell, direction, or piece")
+    if extra_cells:
+        problems.append(f"more than one cell reference given (extra: {', '.join(extra_cells)})")
+    if extra_pieces:
+        problems.append(f"more than one piece name given (extra: {', '.join(extra_pieces)})")
+    if cell_val is None:
+        problems.append("no cell reference given (e.g. A5)")
+    if not dirs_accum:
+        problems.append("no direction given (e.g. N, E, up, right)")
+    if piece_val is None:
+        problems.append("no piece name given (e.g. gar, garden)")
+    if problems:
+        print("Usage: place <cell> <dir...> <piece>  (any order). " + "; ".join(problems) + ".")
+        return
+
+    pos = cell_val
+    dirs = frozenset(dirs_accum)
+    prev = state.place(pos, dirs, piece_val)
     if prev is not None:
         print(f"Replaced {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])} "
               f"[{_piece_tag(prev['piece'])}], now {state.grid[pos]['type']} {sorted(dirs)} "
-              f"[{_piece_tag(short)}]. Old piece returned to the pool.")
+              f"[{_piece_tag(piece_val)}]. Old piece returned to the pool.")
     else:
-        print(f"Placed {cell_str(pos)} as {state.grid[pos]['type']} {sorted(dirs)} [{_piece_tag(short)}].")
+        print(f"Placed {cell_str(pos)} as {state.grid[pos]['type']} {sorted(dirs)} [{_piece_tag(piece_val)}].")
 
     cmd_show(state, [])
 
@@ -479,26 +551,53 @@ POOL_PIECE_TOKENS = sorted(
     | {p.long for p in PIECES.values() if p.role != PieceRole.FIXED}
 )
 CELL_OR_PIECE_WORDS = CELL_WORDS + POOL_PIECE_TOKENS
-PLACE_ARG_WORDS = DIRECTION_WORDS + POOL_PIECE_TOKENS  # dirs and/or the trailing piece token
 
-# Per-command completion: given the 0-based index of the argument currently
-# being typed (0 = the first word after the command), return the vocabulary
-# to offer. A command not listed here (or an index-function returning [])
-# offers no word-completions for that slot -- e.g. 'verify's numeric
-# arguments, or 'save'/'load's filenames, which aren't in any of our
-# vocabularies anyway.
-_CELL_ONLY_FIRST = lambda idx: CELL_WORDS if idx == 0 else []
-_NO_ARGS = lambda idx: []
+# Per-command completion: given the list of argument tokens ALREADY fully
+# typed (not including the command word, not including the word currently
+# being completed), return the vocabulary to offer for the next word. A
+# command not listed here (or a function returning []) offers no
+# word-completions for that slot -- e.g. 'verify's numeric arguments, or
+# 'save'/'load's filenames, which aren't in any of our vocabularies anyway.
+_CELL_ONLY_FIRST = lambda prior: CELL_WORDS if len(prior) == 0 else []
+_NO_ARGS = lambda prior: []
+
+
+def _place_completion(prior):
+    """`place` takes its cell/directions/piece in ANY order (see
+    _classify_place_token), so completion has to look at what's ALREADY been
+    typed and offer only the categories still needed: a cell reference
+    (unless one's already given), direction words (always -- more than one
+    can be given), and piece names (only once at least one direction has
+    already been given, since a piece can never legally be the very first
+    thing typed -- the cell could still come at any point, but a placement
+    with zero directions never makes sense)."""
+    has_cell = has_dir = has_piece = False
+    for tok in prior:
+        kind, _ = _classify_place_token(tok)
+        if kind == 'cell':
+            has_cell = True
+        elif kind == 'dirs':
+            has_dir = True
+        elif kind == 'piece':
+            has_piece = True
+    pool = list(DIRECTION_WORDS)
+    if not has_cell:
+        pool += CELL_WORDS
+    if has_dir and not has_piece:
+        pool += POOL_PIECE_TOKENS
+    return pool
+
+
 _COMPLETION_SPECS = {
-    'place': lambda idx: CELL_WORDS if idx == 0 else PLACE_ARG_WORDS,
-    'p':     lambda idx: CELL_WORDS if idx == 0 else PLACE_ARG_WORDS,
-    'clear': lambda idx: CELL_OR_PIECE_WORDS,
-    'x':     lambda idx: CELL_OR_PIECE_WORDS,
+    'place': _place_completion,
+    'p':     _place_completion,
+    'clear': lambda prior: CELL_OR_PIECE_WORDS,
+    'x':     lambda prior: CELL_OR_PIECE_WORDS,
     'info':  _CELL_ONLY_FIRST,
     'i':     _CELL_ONLY_FIRST,
     'dist':  _CELL_ONLY_FIRST,
-    'pieces': lambda idx: FILTER_WORDS,
-    'cells':  lambda idx: FILTER_WORDS,
+    'pieces': lambda prior: FILTER_WORDS,
+    'cells':  lambda prior: FILTER_WORDS,
     'undo': _NO_ARGS, 'u': _NO_ARGS,
     'show': _NO_ARGS, 's': _NO_ARGS,
     'status': _NO_ARGS, 'st': _NO_ARGS,
@@ -513,12 +612,13 @@ _COMPLETION_SPECS = {
 
 
 def _make_completer():
-    """Tab-completion that knows which command is being typed and which
-    argument slot the cursor is in, and only offers words relevant to that
-    specific slot -- e.g. 'place's first argument completes cell references
-    only, 'info'/'dist' never offer anything past their one argument, and
-    'clear' offers cell references AND piece names for every slot (since it
-    now takes any mixture of either, in any number)."""
+    """Tab-completion that knows which command is being typed and inspects
+    the arguments already typed to decide what's relevant next -- e.g.
+    'place' offers cell references only until one's given, piece names only
+    once a direction has been given (a piece can't legally come first),
+    'info'/'dist' never offer anything past their one argument, and 'clear'
+    offers cell references AND piece names for every slot (since it takes
+    any mixture of either, in any number)."""
     def completer(text, state_idx):
         line = readline.get_line_buffer()
         begidx = readline.get_begidx()
@@ -532,9 +632,9 @@ def _make_completer():
             pool = COMMAND_WORDS
         else:
             cmd = tokens[0].lower()
-            arg_index = len(tokens) - 1  # tokens[0] is the command; this new word is the next arg
+            prior_args = tokens[1:]  # already-completed arguments (excludes the word being typed now)
             spec = _COMPLETION_SPECS.get(cmd, _NO_ARGS)
-            pool = spec(arg_index)
+            pool = spec(prior_args)
 
         matches = sorted({w for w in pool if w.lower().startswith(text.lower())}, key=str.lower)
         if state_idx < len(matches):
