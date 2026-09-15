@@ -261,6 +261,8 @@ def cmd_clear(state, args):
                 state.clear(pos)
         print(f"Cleared the entire grid: {len(targets)} cell(s) returned to the pool "
               f"(fixed cells kept). Undo reverts all of it in one step.")
+
+        cmd_show(state, [])
         return
 
     # Resolve (and validate) every target BEFORE clearing anything, so a bad
