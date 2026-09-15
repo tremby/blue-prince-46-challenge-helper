@@ -22,10 +22,10 @@ CW = {'N': 'E', 'E': 'S', 'S': 'W', 'W': 'N'}      # clockwise rotation
 CCW = {v: k for k, v in CW.items()}
 
 DIR_ALIASES = {
-    'N': 'N', 'UP': 'N', 'U': 'N',
-    'S': 'S', 'DOWN': 'S', 'D': 'S',
-    'E': 'E', 'RIGHT': 'E', 'R': 'E',
-    'W': 'W', 'LEFT': 'W', 'L': 'W',
+    'N': 'N',
+    'S': 'S',
+    'E': 'E',
+    'W': 'W',
 }
 
 
@@ -278,7 +278,7 @@ assert not _conflicts, f"ambiguous piece alias(es), shared by more than one piec
 # since the REPL classifies a bare token as a cell/direction/piece purely by
 # what it looks like (not by position) to support order-independent `place`
 # arguments -- see pipes_repl.py's _classify_place_token.
-_direction_words = set(DIR_ALIASES.keys()) | {'UP', 'DOWN', 'LEFT', 'RIGHT'}
+_direction_words = set(DIR_ALIASES.keys())
 _piece_direction_collisions = sorted(_alias_owners.keys() & {w.lower() for w in _direction_words})
 assert not _piece_direction_collisions, \
     f"piece name(s) collide with a direction word, breaking order-independent parsing: {_piece_direction_collisions}"

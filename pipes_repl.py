@@ -45,10 +45,9 @@ Commands:
                                 (a cell reference is exactly 2 characters, a
                                 piece name never is, and directions are their
                                 own fixed small set of words). dirs = a
-                                combination of N,S,E,W (aliases up/down/left/
-                                right/U/D/L/R also work, comma- or space-
+                                combination of N,S,E,W, comma- or space-
                                 separated within one argument, e.g. "N,E" or
-                                "up right", or given as separate arguments).
+                                "NE", or given as separate arguments.
                                 <piece> names its short code or long alias
                                 (case-insensitive) -- every cell has an
                                 identity, so name the specific piece you're
@@ -56,15 +55,15 @@ Commands:
                                 If <cell> is already occupied (and not one of
                                 the fixed cells), it is REPLACED: the old
                                 occupant is returned to the pool first.
-                                Example: place A5 down gar
-                                Example: place down gar A5     (same thing --
+                                Example: place A5 S gar
+                                Example: place S gar A5        (same thing --
                                                                  order doesn't
                                                                  matter)
-                                Example: place A5 down garden  (same thing --
+                                Example: place A5 S garden     (same thing --
                                                                  short code or
                                                                  long alias)
                                 Example: place D4 N,E,S pol
-                                Example: place A5 up elbow   (replaces whatever
+                                Example: place A5 N elbow    (replaces whatever
                                                                was at A5 with
                                                                the free piece
                                                                'elb', returning
@@ -208,7 +207,7 @@ def cmd_place(state, args):
     if cell_val is None:
         problems.append("no cell reference given (e.g. A5)")
     if not dirs_accum:
-        problems.append("no direction given (e.g. N, E, up, right)")
+        problems.append("no direction given (e.g. N, S, E, W)")
     if piece_val is None:
         problems.append("no piece name given (e.g. gar, garden)")
     if problems:
@@ -543,7 +542,7 @@ DISPATCH = {
 
 CONTROL_WORDS = ['help', 'h', '?', 'quit', 'exit', 'q']
 COMMAND_WORDS = sorted(set(DISPATCH.keys()) | set(CONTROL_WORDS))
-DIRECTION_WORDS = ['N', 'S', 'E', 'W', 'up', 'down', 'left', 'right', 'U', 'D', 'L', 'R']
+DIRECTION_WORDS = ['N', 'S', 'E', 'W']
 CELL_WORDS = [f"{c}{r}" for r in range(1, NROWS + 1) for c in COLS]
 FILTER_WORDS = ['fixed', 'constrained', 'free', 'placed', 'unplaced', 'x', 't', 'i', 'l', 'd']
 # Fixed pieces (org/zen/gat) can never be manually placed or cleared -- they're

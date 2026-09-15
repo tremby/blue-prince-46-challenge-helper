@@ -89,15 +89,16 @@ position:
   digit (e.g. `A5`). Case-insensitive.
 - **Piece name**: resolves via the piece registry (a short code or long
   alias). Never 2 characters, so it can't be confused with a cell reference.
-- **Direction**: one of the fixed set `N`/`S`/`E`/`W` (or `up`/`down`/`left`/
-  `right`/`U`/`D`/`L`/`R`), including a comma-joined or compact-letter
-  combination in a single argument (`N,E` or `NE`).
+- **Direction**: one of `N`/`S`/`E`/`W` (case-insensitive), including a
+  comma-joined or compact-letter combination in a single argument (`N,E` or
+  `NE`).
 
 There's an import-time sanity check in `pipes_core.py` guaranteeing no piece
-name (short or long) collides with a direction word, so this classification
+name (short or long) collides with a direction letter, so this classification
 is never genuinely ambiguous for whatever roster is loaded -- if you swap in
-your real roster and accidentally give a piece the name `up` or `left`,
-you'll get a clear assertion error at startup rather than silent misbehavior.
+your real roster and accidentally give a piece the single-letter name `n`,
+`s`, `e`, or `w`, you'll get a clear assertion error at startup rather than
+silent misbehavior.
 
 Validation happens after classifying every argument: `place` reports
 specifically what's wrong (no cell given, no direction given, more than one
@@ -110,12 +111,12 @@ is applied to the grid unless the whole command is valid.
 Type `help` inside the REPL for the full list. The core ones:
 
 ```
-place <cell> <dir...> <piece>  e.g. place A5 down gar
-                                e.g. place down gar A5      (same thing --
+place <cell> <dir...> <piece>  e.g. place A5 S gar
+                                e.g. place S gar A5         (same thing --
                                 cell/directions/piece can come in ANY ORDER;
                                 each argument is recognized by what it looks
                                 like -- see "order-independent place" below)
-                                e.g. place A5 down garden   (same thing -- short
+                                e.g. place A5 S garden      (same thing -- short
                                 code or long alias, case-insensitive)
                                 e.g. place D4 N,E,S pol
                                 The piece is now REQUIRED on every placement --
@@ -160,8 +161,8 @@ apply                           commit the step list from the last successful ve
 save <file> / load <file>       JSON snapshot of your placements
 ```
 
-Directions accept `N,S,E,W` or `up/down/left/right` (or `U/D/L/R`), comma- or space-separated,
-e.g. `place C3 N,E lnk` or `place C3 up right link`.
+Directions are `N`, `S`, `E`, `W` only (case-insensitive), comma- or space-separated,
+e.g. `place C3 N,E lnk` or `place C3 NE lnk`.
 
 ## `verify`'s output is actionable, not just a verdict
 
