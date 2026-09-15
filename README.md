@@ -15,16 +15,21 @@ Ctrl-R reverse search, and Tab-completion all work out of the box on
 Linux/macOS via the standard `readline` module -- no setup needed. Command
 history also persists across sessions in `~/.pipes_solver_history`.
 
-Tab-completion is context-aware: for each command, it looks at what's
-*already been typed* (not just how many arguments) and only offers what's
-still relevant. `place`'s arguments can come in any order (see below), so its
-completion tracks which categories are still missing: cell references are
-offered until one's given, piece names only once a direction has been given
-(a piece can never legally be the first thing typed, and the 3 fixed pieces
-are never offered since they can't be manually placed anyway), and direction
-words are always offered since more than one can be given. `clear` offers
-cell references *and* piece names for every argument (it takes any mixture of
-either, in any order). `info`/`dist` never offer anything past their one
+Tab-completion is context-aware AND state-aware: for each command, it looks
+at what's *already been typed* (not just how many arguments) and at the
+*live grid*, offering only what's still relevant and likely to succeed.
+`place`'s arguments can come in any order (see below), so its completion just
+tracks which categories are still missing -- cell references are offered
+until one's given, piece names until one's given, and direction words always
+(more than one can be given) -- while also checking the board: the 3 fixed
+cells are never offered as targets (place always rejects them, unlike an
+ordinary occupied cell, which IS a valid target since place replaces it), the
+3 fixed pieces are never offered (can't be manually placed), and a piece
+that's already placed somewhere else is never offered (placing a duplicate
+always fails). `clear` only suggests cells and pieces that are actually *on
+the board* right now and not fixed -- an empty cell or an unplaced piece can
+never be a valid clear target -- and drops whatever's already been given as
+a target earlier in the same command. `info`/`dist` never offer anything past their one
 argument, and `pieces` only offers its filter words. Commands that take no
 arguments (`undo`, `show`, `apply`, ...) don't clutter Tab with irrelevant
 suggestions

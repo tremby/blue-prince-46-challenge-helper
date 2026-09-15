@@ -129,10 +129,11 @@ Commands:
 
 Line editing: arrow keys, Ctrl-A/E, Ctrl-R search, and command history across
 sessions all work automatically (via the standard `readline` module). Tab
-completion looks at what you've already typed for each command and only
-offers what's still relevant (e.g. for 'place', it won't suggest a cell once
-you've given one, and won't suggest piece names until you've given a
-direction, since a piece can never come first) rather than dumping every
+completion looks at what you've already typed for each command AND the live
+grid state, offering only what's still relevant and likely to succeed (e.g.
+'place' won't re-suggest a cell or piece you've already given, and won't
+suggest a piece that's already placed somewhere else; 'clear' only suggests
+things that are actually on the board right now) rather than dumping every
 kind of word at every position.
 """
 
@@ -550,54 +551,85 @@ POOL_PIECE_TOKENS = sorted(
     {short for short, p in PIECES.items() if p.role != PieceRole.FIXED}
     | {p.long for p in PIECES.values() if p.role != PieceRole.FIXED}
 )
-CELL_OR_PIECE_WORDS = CELL_WORDS + POOL_PIECE_TOKENS
+# The 3 fixed cells can never be placed onto (place() always rejects them),
+# so leave them out of place's cell-slot suggestions -- unlike an ordinary
+# already-occupied cell, which IS a valid target (place replaces it).
+_FIXED_CELL_STRS = {cell_str(p.pos) for p in PIECES.values() if p.role == PieceRole.FIXED}
+PLACE_CELL_WORDS = [w for w in CELL_WORDS if w not in _FIXED_CELL_STRS]
 
-# Per-command completion: given the list of argument tokens ALREADY fully
+# Per-command completion: given (a) the list of argument tokens ALREADY fully
 # typed (not including the command word, not including the word currently
-# being completed), return the vocabulary to offer for the next word. A
-# command not listed here (or a function returning []) offers no
-# word-completions for that slot -- e.g. 'verify's numeric arguments, or
-# 'save'/'load's filenames, which aren't in any of our vocabularies anyway.
-_CELL_ONLY_FIRST = lambda prior: CELL_WORDS if len(prior) == 0 else []
-_NO_ARGS = lambda prior: []
+# being completed) and (b) the live PuzzleState, return the vocabulary to
+# offer for the next word. A command not listed here (or a function
+# returning []) offers no word-completions for that slot -- e.g. 'verify's
+# numeric arguments, or 'save'/'load's filenames, which aren't in any of our
+# vocabularies anyway.
+_CELL_ONLY_FIRST = lambda prior, state: CELL_WORDS if len(prior) == 0 else []
+_NO_ARGS = lambda prior, state: []
 
 
-def _place_completion(prior):
+def _place_completion(prior, state):
     """`place` takes its cell/directions/piece in ANY order (see
-    _classify_place_token), so completion has to look at what's ALREADY been
-    typed and offer only the categories still needed: a cell reference
-    (unless one's already given), direction words (always -- more than one
-    can be given), and piece names (only once at least one direction has
-    already been given, since a piece can never legally be the very first
-    thing typed -- the cell could still come at any point, but a placement
-    with zero directions never makes sense)."""
-    has_cell = has_dir = has_piece = False
+    _classify_place_token) -- there's no chronological requirement that a
+    direction come before the piece or vice versa, only that the FINAL
+    command has exactly one cell, one piece, and >=1 direction. So every
+    category that hasn't been satisfied YET stays on the table regardless of
+    what else has been typed: cell references (unless one's already given),
+    direction words (always -- more than one can be given, in any position),
+    and piece names (unless one's already given). Suggestions are also
+    state-aware: a fixed cell is never offered (place always rejects it,
+    unlike an ordinary occupied cell, which IS a valid target since place
+    replaces it), and a piece that's already placed somewhere else is never
+    offered (placing a duplicate always fails)."""
+    has_cell = has_piece = False
     for tok in prior:
         kind, _ = _classify_place_token(tok)
         if kind == 'cell':
             has_cell = True
-        elif kind == 'dirs':
-            has_dir = True
         elif kind == 'piece':
             has_piece = True
     pool = list(DIRECTION_WORDS)
     if not has_cell:
-        pool += CELL_WORDS
-    if has_dir and not has_piece:
-        pool += POOL_PIECE_TOKENS
+        pool += PLACE_CELL_WORDS
+    if not has_piece:
+        already_placed = set(state.piece_pos.keys())
+        pool += [tok for tok in POOL_PIECE_TOKENS if resolve_piece(tok) not in already_placed]
+    return pool
+
+
+def _clear_completion(prior, state):
+    """`clear` can only validly target something that's actually ON the
+    board right now and isn't fixed, so completion suggests exactly that set
+    -- currently-placed non-fixed cells and pieces, short and long form --
+    rather than every cell/piece that exists in the abstract. Also drops
+    whatever's already been given as a target earlier in this same command,
+    so Tab won't walk you straight into the "already targeted" error."""
+    already_given = set()
+    for tok in prior:
+        try:
+            already_given.add(_resolve_clear_target(state, tok))
+        except ValueError:
+            pass  # an invalid/duplicate prior token shouldn't break completion for the rest
+    pool = []
+    for pos, c in state.grid.items():
+        if c['fixed'] or pos in already_given:
+            continue
+        pool.append(cell_str(pos))
+        pool.append(c['piece'])
+        pool.append(PIECES[c['piece']].long)
     return pool
 
 
 _COMPLETION_SPECS = {
     'place': _place_completion,
     'p':     _place_completion,
-    'clear': lambda prior: CELL_OR_PIECE_WORDS,
-    'x':     lambda prior: CELL_OR_PIECE_WORDS,
+    'clear': _clear_completion,
+    'x':     _clear_completion,
     'info':  _CELL_ONLY_FIRST,
     'i':     _CELL_ONLY_FIRST,
     'dist':  _CELL_ONLY_FIRST,
-    'pieces': lambda prior: FILTER_WORDS,
-    'cells':  lambda prior: FILTER_WORDS,
+    'pieces': lambda prior, state: FILTER_WORDS,
+    'cells':  lambda prior, state: FILTER_WORDS,
     'undo': _NO_ARGS, 'u': _NO_ARGS,
     'show': _NO_ARGS, 's': _NO_ARGS,
     'status': _NO_ARGS, 'st': _NO_ARGS,
@@ -611,14 +643,11 @@ _COMPLETION_SPECS = {
 }
 
 
-def _make_completer():
-    """Tab-completion that knows which command is being typed and inspects
-    the arguments already typed to decide what's relevant next -- e.g.
-    'place' offers cell references only until one's given, piece names only
-    once a direction has been given (a piece can't legally come first),
-    'info'/'dist' never offer anything past their one argument, and 'clear'
-    offers cell references AND piece names for every slot (since it takes
-    any mixture of either, in any number)."""
+def _make_completer(state):
+    """Tab-completion that knows which command is being typed, inspects the
+    arguments already typed (by content, not just count) to decide what's
+    still needed, and checks the LIVE state so it only ever suggests things
+    that could actually succeed."""
     def completer(text, state_idx):
         line = readline.get_line_buffer()
         begidx = readline.get_begidx()
@@ -634,7 +663,7 @@ def _make_completer():
             cmd = tokens[0].lower()
             prior_args = tokens[1:]  # already-completed arguments (excludes the word being typed now)
             spec = _COMPLETION_SPECS.get(cmd, _NO_ARGS)
-            pool = spec(prior_args)
+            pool = spec(prior_args, state)
 
         matches = sorted({w for w in pool if w.lower().startswith(text.lower())}, key=str.lower)
         if state_idx < len(matches):
@@ -643,7 +672,7 @@ def _make_completer():
     return completer
 
 
-def _setup_readline():
+def _setup_readline(state):
     """Best-effort: enables arrow-key editing/history (free once readline is
     imported), persists history across runs, and adds Tab-completion. No-op
     if readline isn't available on this platform."""
@@ -667,7 +696,7 @@ def _setup_readline():
     atexit.register(_save)
 
     try:
-        readline.set_completer(_make_completer())
+        readline.set_completer(_make_completer(state))
         readline.set_completer_delims(' \t\n,')
         # libedit (default readline shim on macOS) uses a different bind syntax
         # than GNU readline.
@@ -680,8 +709,8 @@ def _setup_readline():
 
 
 def main():
-    _setup_readline()
     state = PuzzleState()
+    _setup_readline(state)
     print("Pipes puzzle solver. Type 'help' for commands.")
     while True:
         try:
