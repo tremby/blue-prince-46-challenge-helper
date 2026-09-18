@@ -5,8 +5,9 @@ import json
 import atexit
 import shlex
 from pipes_core import (
-    parse_cell, cell_str, parse_dirs, cell_type, all_cells, COLS, NROWS,
-    PIECES, PieceRole, resolve_piece, ALL_PIECE_TOKENS, ENTRIES,
+    parse_cell, cell_str, parse_dirs, COLS, NROWS,
+    PIECES, PieceRole, resolve_piece, ENTRIES,
+    allowed_dirs, orientations_for_type, neighbor, OPPOSITE,
     PIECES_BY_TYPE,
 )
 from pipes_state import PuzzleState
@@ -39,7 +40,7 @@ ROLE_MARK = {PieceRole.FIXED: '#', PieceRole.CONSTRAINED: '*', PieceRole.FREE: '
 
 HELP = """
 Commands:
-  place <cell> <dir...> <piece>  Place a piece. The cell, direction(s), and
+  place <cell> <piece> [dir...]  Place a piece. The cell, direction(s), and
                                 piece name can be given in ANY ORDER -- each
                                 argument is recognized by what it looks like
                                 (a cell reference is exactly 2 characters, a
@@ -55,6 +56,16 @@ Commands:
                                 If <cell> is already occupied (and not one of
                                 the fixed cells), it is REPLACED: the old
                                 occupant is returned to the pool first.
+                                THE DIRECTION CAN BE OMITTED ENTIRELY: with
+                                just a cell and a piece, the orientation is
+                                inferred as whichever geometrically valid
+                                orientation matches the most already-placed
+                                neighbors' dangling connections. If more than
+                                one orientation ties for that (including a
+                                tie at zero, when nothing nearby connects to
+                                it and more than one orientation is still
+                                possible), you'll be told it's ambiguous and
+                                asked to specify explicitly instead.
                                 Example: place A5 S gar
                                 Example: place S gar A5        (same thing --
                                                                  order doesn't
@@ -63,6 +74,10 @@ Commands:
                                                                  short code or
                                                                  long alias)
                                 Example: place D4 N,E,S pol
+                                Example: place A5 gar   (direction inferred --
+                                                          works whenever the
+                                                          board already
+                                                          determines it)
                                 Example: place A5 N elbow    (replaces whatever
                                                                was at A5 with
                                                                the free piece
@@ -147,6 +162,45 @@ def _piece_tag(short):
     return f"{short} ({pdef.long})"
 
 
+def _infer_orientation(state, pos, ctype):
+    """Try to infer a placement orientation at `pos` for a piece of
+    structural type `ctype`, when no direction was given at all: among every
+    geometrically valid orientation, pick whichever matches the most
+    already-placed neighbors' existing (unmatched) declared connections
+    pointing at `pos`. Returns (best_or_None, max_score, tied):
+      - If exactly one orientation achieves the max score, `best` is it.
+      - If more than one ties for the max, `best` is None and `tied` holds
+        all of them (genuinely ambiguous -- including the case where NO
+        neighbor points here at all and more than one orientation is still
+        geometrically possible).
+      - If there's no valid orientation at all, everything is empty --
+        caller falls through to normal validation to report the real issue.
+    This one rule naturally covers both cases: a unique orientation because
+    it's the only one that connects to what's already there, AND a unique
+    orientation because grid-edge geometry only leaves one option regardless
+    of any stub (that case just always scores the same on every candidate,
+    trivially unique when there's only one candidate to begin with)."""
+    allowed = allowed_dirs(pos)
+    orientations = orientations_for_type(ctype, allowed)
+    if not orientations:
+        return None, 0, []
+
+    def match_count(o):
+        cnt = 0
+        for d in o:
+            nb = neighbor(pos, d)
+            if nb is not None and nb in state.grid and OPPOSITE[d] in state.grid[nb]['dirs']:
+                cnt += 1
+        return cnt
+
+    scored = [(o, match_count(o)) for o in orientations]
+    max_score = max(s for _, s in scored)
+    best = [o for o, s in scored if s == max_score]
+    if len(best) == 1:
+        return best[0], max_score, []
+    return None, max_score, best
+
+
 def _classify_place_token(token):
     """Classify a single `place` argument by what it LOOKS like, not by its
     position, so the whole command can be order-independent. Returns
@@ -172,7 +226,8 @@ def _classify_place_token(token):
 
 def cmd_place(state, args):
     if not args:
-        print("Usage: place <cell> <dir...> <piece>  (in any order)")
+        print("Usage: place <cell> <piece> [dir...]  (any order; the direction(s) can be "
+              "omitted entirely if they're inferable -- see 'help')")
         return
 
     cell_val, extra_cells = None, []
@@ -197,6 +252,36 @@ def cmd_place(state, args):
         else:
             unknown.append(tok)
 
+    inferred_note = None
+    can_try_inference = (
+        not dirs_accum and cell_val is not None and piece_val is not None
+        and not unknown and not extra_cells and not extra_pieces
+    )
+    if can_try_inference:
+        ctype = PIECES[piece_val].type
+        best, score, tied = _infer_orientation(state, cell_val, ctype)
+        if best is not None:
+            dirs_accum = set(best)
+            if score > 0:
+                matched_from = sorted(
+                    cell_str(neighbor(cell_val, d)) for d in best
+                    if neighbor(cell_val, d) in state.grid
+                    and OPPOSITE[d] in state.grid[neighbor(cell_val, d)]['dirs']
+                )
+                inferred_note = (f"orientation inferred as {sorted(best)} -- matches existing "
+                                  f"connection(s) from {', '.join(matched_from)}")
+            else:
+                inferred_note = f"orientation inferred as {sorted(best)} -- the only orientation that fits here"
+        elif tied:
+            options = "; ".join(",".join(sorted(o)) for o in tied)
+            print(f"Can't infer an orientation for {piece_val} at {cell_str(cell_val)}: "
+                  f"{len(tied)} orientations tie for the most matched connections ({score}) -- "
+                  f"please specify one explicitly. Tied options: {options}")
+            return
+        # else: no valid orientation exists at all -- fall through so the
+        # normal validation below reports the real problem (piece/position
+        # mismatch), rather than a misleading "no direction given" message.
+
     problems = []
     if unknown:
         problems.append(f"don't recognize {', '.join(map(repr, unknown))} as a cell, direction, or piece")
@@ -207,22 +292,26 @@ def cmd_place(state, args):
     if cell_val is None:
         problems.append("no cell reference given (e.g. A5)")
     if not dirs_accum:
-        problems.append("no direction given (e.g. N, S, E, W)")
+        problems.append("no direction given (e.g. N, S, E, W), and none could be inferred")
     if piece_val is None:
         problems.append("no piece name given (e.g. gar, garden)")
     if problems:
-        print("Usage: place <cell> <dir...> <piece>  (any order). " + "; ".join(problems) + ".")
+        print("Usage: place <cell> <piece> [dir...]  (any order; direction can often be omitted). "
+              + "; ".join(problems) + ".")
         return
 
     pos = cell_val
     dirs = frozenset(dirs_accum)
     prev = state.place(pos, dirs, piece_val)
     if prev is not None:
-        print(f"Replaced {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])} "
-              f"[{_piece_tag(prev['piece'])}], now {state.grid[pos]['type']} {sorted(dirs)} "
-              f"[{_piece_tag(piece_val)}]. Old piece returned to the pool.")
+        msg = (f"Replaced {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])} "
+               f"[{_piece_tag(prev['piece'])}], now {state.grid[pos]['type']} {sorted(dirs)} "
+               f"[{_piece_tag(piece_val)}]. Old piece returned to the pool.")
     else:
-        print(f"Placed {cell_str(pos)} as {state.grid[pos]['type']} {sorted(dirs)} [{_piece_tag(piece_val)}].")
+        msg = f"Placed {cell_str(pos)} as {state.grid[pos]['type']} {sorted(dirs)} [{_piece_tag(piece_val)}]."
+    if inferred_note:
+        msg += f"  ({inferred_note})"
+    print(msg)
 
     cmd_show(state, [])
 

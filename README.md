@@ -106,12 +106,42 @@ piece name given, a token that isn't recognized as any of the three, etc.)
 rather than a generic usage error, and -- like a normal placement -- nothing
 is applied to the grid unless the whole command is valid.
 
+## Inferring the direction
+
+The direction argument can be left out entirely -- `place A5 gar` instead of
+`place A5 S gar` -- whenever it's determinable from what's already on the
+board. `_infer_orientation()` enumerates every geometrically valid
+orientation for that piece's structural type at that position (e.g. a D
+piece has one direction, an I piece has one of two opposite pairs, and so
+on, filtered by which directions don't point off the grid there), and scores
+each one by how many of its directions match an already-placed neighbor's
+existing dangling connection. If exactly one orientation achieves the
+highest score, that's the one used -- and the placement message says so,
+naming which neighbor(s) it connects to. This one rule covers both of the
+cases you'd expect:
+
+- **Only one orientation actually connects to what's there.** A single
+  matching stub is enough to pin down a D piece's one direction, or to break
+  the tie between an I piece's two axis choices, etc.
+- **Only one orientation is geometrically possible at all**, independent of
+  any neighbor -- e.g. an I piece on the leftmost column can only ever be
+  N/S, since E/W would need a connection off the edge of the grid. This
+  falls out of the same rule for free: with only one candidate orientation
+  to begin with, it's trivially the unique highest scorer even if its score
+  is zero.
+
+If more than one orientation ties for the highest score -- including a tie
+at zero, when nothing nearby connects to it and more than one orientation is
+still geometrically possible -- `place` doesn't guess: it reports the tie
+and lists the tied candidates so you can specify one explicitly. Nothing is
+ever placed on an ambiguous inference.
+
 ## Commands
 
 Type `help` inside the REPL for the full list. The core ones:
 
 ```
-place <cell> <dir...> <piece>  e.g. place A5 S gar
+place <cell> <piece> [dir...]  e.g. place A5 S gar
                                 e.g. place S gar A5         (same thing --
                                 cell/directions/piece can come in ANY ORDER;
                                 each argument is recognized by what it looks
@@ -119,7 +149,10 @@ place <cell> <dir...> <piece>  e.g. place A5 S gar
                                 e.g. place A5 S garden      (same thing -- short
                                 code or long alias, case-insensitive)
                                 e.g. place D4 N,E,S pol
-                                The piece is now REQUIRED on every placement --
+                                e.g. place A5 gar           (direction omitted
+                                -- inferred from the board when unambiguous;
+                                see "inferring the direction" below)
+                                The piece is required on every placement --
                                 every cell has an identity, including the free
                                 ones. Use 'pieces' to browse what's available.
                                 If <cell> already holds a piece, it's REPLACED
