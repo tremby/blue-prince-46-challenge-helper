@@ -428,7 +428,7 @@ def cmd_show(state, args):
         status_lines[0:0] = [""] * padding
 
     for (grid, status) in zip_longest(grid_lines, status_lines):
-        print(f"{(grid or ""): <{grid_width + len(grid) - len(ANSIString(grid))}}{" "*gap_width}{status or ""}")
+        print(f"{(grid or ""): <{grid_width + len(grid or "") - len(ANSIString(grid or ""))}}{" "*gap_width}{status or ""}")
 
 
 def cmd_status(state, args):
