@@ -245,7 +245,7 @@ _FREE = [
     _P('lib', 'library', 'L', PieceRole.FREE),
     _P('lab', 'laboratory', 'L', PieceRole.FREE),
     # D x9
-    _P('clo', 'closet', 'D', PieceRole.FREE),
+    _P('clo', 'closet', 'D', PieceRole.FREE, color=Color.BRIGHT_RED),
     _P('wlk', 'walk-in-closet', 'D', PieceRole.FREE),
     _P('att', 'attic', 'D', PieceRole.FREE),
     _P('sto', 'storeroom', 'D', PieceRole.FREE),
