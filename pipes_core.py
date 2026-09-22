@@ -230,12 +230,12 @@ _FREE = [
     _P('aqm', 'aquarium', 'T', PieceRole.FREE, color="rainbow"),
     _P('cnf', 'conference-room', 'T', PieceRole.FREE),
     # I x4
-    _P('spr', 'spare-room', 'I', PieceRole.FREE, color=Color.BRIGHT_MAGENTA),
+    _P('spr', 'spare-room', 'I', PieceRole.CONSTRAINED, color=Color.BRIGHT_MAGENTA),
     _P('rum', 'rumpus-room', 'I', PieceRole.FREE),
     _P('drf', 'drafting-room', 'I', PieceRole.FREE),
     _P('wor', 'workshop', 'I', PieceRole.FREE),
     # L x9
-    _P('par', 'parlour', 'L', PieceRole.FREE, color=Color.BRIGHT_RED),
+    _P('par', 'parlour', 'L', PieceRole.CONSTRAINED, color=Color.BRIGHT_RED),
     _P('bil', 'billiard-room', 'L', PieceRole.FREE),
     _P('noo', 'nook', 'L', PieceRole.FREE),
     _P('mus', 'music-room', 'L', PieceRole.FREE),
@@ -245,7 +245,7 @@ _FREE = [
     _P('lib', 'library', 'L', PieceRole.FREE),
     _P('lab', 'laboratory', 'L', PieceRole.FREE),
     # D x9
-    _P('clo', 'closet', 'D', PieceRole.FREE, color=Color.BRIGHT_RED),
+    _P('clo', 'closet', 'D', PieceRole.CONSTRAINED, color=Color.BRIGHT_RED),
     _P('wlk', 'walk-in-closet', 'D', PieceRole.FREE),
     _P('att', 'attic', 'D', PieceRole.FREE),
     _P('sto', 'storeroom', 'D', PieceRole.FREE),
