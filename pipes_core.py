@@ -303,6 +303,68 @@ ENTRIES = [p.pos for p in FIXED_PIECES.values() if p.entry]
 _ALIASES = {k: next(iter(v)) for k, v in _alias_owners.items()}
 
 
+@lru_cache(maxsize=None)
+def legal_types_at(pos):
+    """Which structural types (X/T/I/L/D) have at least one valid orientation
+    at this position, purely from grid-edge geometry (ignoring pool
+    availability). Returns a frozenset of type letters. Cached: only 45
+    positions ever exist, so this is computed once per position, ever."""
+    allowed = allowed_dirs(pos)
+    return frozenset(t for t in ('X', 'T', 'I', 'L', 'D') if orientations_for_type(t, allowed))
+
+
+def type_slack(grid, piece_pos):
+    """For each structural type, how much room is left: currently-empty
+    cells where that type is still geometrically legal, minus pool pieces of
+    that type not yet placed. Every remaining pool piece must end up
+    SOMEWHERE, and each one's type can only go where that type is
+    geometrically legal -- so negative slack is a cheap, sound NECESSARY
+    condition for "already impossible", checkable by counting alone, no
+    search required. (This only accounts for plain geometric legality, not
+    any further per-piece positional restriction -- see named_piece_slack
+    for the pieces that have one.) Returns {type: {'legal_cells', 'unplaced',
+    'slack'}}."""
+    legal_cells = {t: 0 for t in ('X', 'T', 'I', 'L', 'D')}
+    for pos in all_cells():
+        if pos in grid:
+            continue
+        for t in legal_types_at(pos):
+            legal_cells[t] += 1
+    unplaced = {t: 0 for t in legal_cells}
+    for short, pdef in POOL_PIECES.items():
+        if short not in piece_pos:
+            unplaced[pdef.type] += 1
+    return {t: {'legal_cells': legal_cells[t], 'unplaced': unplaced[t],
+                'slack': legal_cells[t] - unplaced[t]} for t in legal_cells}
+
+
+def named_piece_slack(grid, piece_pos):
+    """For each CONSTRAINED piece that has a real positional restriction and
+    isn't placed yet, how many currently-empty cells satisfy both its type's
+    geometric legality and its own position rule. Hitting 1 is a genuine
+    "last chance" -- hitting 0 means it's already impossible to place. Only
+    includes pieces where name_position_ok actually filters something (the
+    others would just duplicate their type's overall count from type_slack,
+    which isn't a useful "last chance" signal on its own)."""
+    out = {}
+    for short, pdef in CONSTRAINED_PIECES.items():
+        if short in piece_pos:
+            continue
+        count = 0
+        restrictive = False
+        for pos in all_cells():
+            ok = name_position_ok(short, pos)
+            if not ok:
+                restrictive = True
+            if pos in grid:
+                continue
+            if ok and pdef.type in legal_types_at(pos):
+                count += 1
+        if restrictive:
+            out[short] = count
+    return out
+
+
 def resolve_piece(token):
     """Resolve a short code or long alias (case-insensitive) to its canonical short id."""
     key = token.strip().lower()

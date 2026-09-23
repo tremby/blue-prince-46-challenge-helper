@@ -184,8 +184,25 @@ pieces [filters...]             browse the roster -- filter by role
                                 '#' marks fixed, '*' marks constrained, free
                                 pieces are unmarked.
 info <cell>
+options <cell>                  For an EMPTY cell: every still-legal (type,
+                                orientation) combination given the current
+                                pool, grouped by type, ordered by how many
+                                existing neighbor connections each would
+                                complete. Flags the orientation `place` would
+                                auto-infer, and flags a tie as ambiguous. No
+                                search -- a cheap snapshot of the board and
+                                pool, safe to run after every placement.
 dist <cell>                     BFS distance from C1 and from B8, on the CURRENT graph
 check                           run all hard-constraint checks now (fast, heuristic)
+hints                            Fast LOCAL advice across the whole board, not a
+                                search: for every cell with an existing connection
+                                pointing at it, which piece types could fully
+                                match it versus only partially (spending part of
+                                the global stub budget); and which positionally-
+                                constrained pieces (rm8/gar/mir/boi) are running
+                                low on valid positions or already have none left.
+                                See "hints vs verify" below for what this can and
+                                can't guarantee.
 verify [nodes] [seconds]        real backtracking search to try to complete the rest --
                                 on SAT, prints an ordered list of place commands to get
                                 there from here, not just "yes it's possible"
@@ -193,6 +210,21 @@ apply                           commit the step list from the last successful ve
                                 straight to the grid, as a single undoable step
 save <file> / load <file>       JSON snapshot of your placements
 ```
+
+## `hints` vs `verify`
+
+Both `options` and `hints` are built on `pipes_advise.py`, which is deliberately **not** a
+search: everything in it runs in time roughly proportional to the number of placed/unplaced
+cells (geometry checks, remaining-pool counts, simple position counting), never exponential in
+the remaining board, so it's cheap enough to run after every single placement. The tradeoff for
+that speed is that these are all *necessary*-condition checks, not proof: `hints` can tell you
+with certainty that nothing left in the pool fully matches a given stub, or that a
+positionally-constrained piece has zero valid cells left -- those are hard facts, not guesses.
+What it *can't* do is certify that a cell which looks perfectly fine right now won't turn out to
+be a problem several placements later -- that deeper, sufficient-condition reasoning is exactly
+what the exponential search in `verify` is for. Think of `hints` as a cheap early-warning system
+you can lean on constantly, and `verify` as the real guarantee you reach for once the board (or
+your confidence) needs it.
 
 Directions are `N`, `S`, `E`, `W` only (case-insensitive), comma- or space-separated,
 e.g. `place C3 N,E lnk` or `place C3 NE lnk`.

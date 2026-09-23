@@ -4,7 +4,7 @@ from collections import defaultdict
 from pipes_core import (
     allowed_dirs, orientations_for_type, cell_type, all_cells, neighbor, OPPOSITE,
     cell_str, PIECES, PieceRole, CONSTRAINED_PIECES, FREE_PIECES, ENTRIES as _ENTRY_POSITIONS,
-    name_position_ok,
+    name_position_ok, legal_types_at, type_slack as _type_slack_full,
 )
 from pipes_state import PuzzleState
 from pipes_constraints import run_all_checks
@@ -345,6 +345,26 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
     stub_count = [stubs0]
     loop_count = [loops0]
 
+    # Type-count budget: every remaining pool piece must end up SOMEWHERE,
+    # and each one's structural type can only go where that type is
+    # geometrically legal. legal_cells[t] tracks how many currently-empty
+    # cells still accept type t; unplaced_by_type[t] tracks how many pool
+    # pieces of type t are still waiting for a home. legal_cells[t] falling
+    # below unplaced_by_type[t] is a cheap, sound proof of "impossible from
+    # here" -- see type_slack()'s docstring in pipes_core.py. Both are
+    # maintained incrementally (O(1)-ish per placement, via legal_types_at,
+    # which is itself cached) rather than rescanned every node.
+    _slack0 = _type_slack_full(grid, piece_pos)
+    legal_cells = {t: _slack0[t]['legal_cells'] for t in _slack0}
+    unplaced_by_type = {t: _slack0[t]['unplaced'] for t in _slack0}
+    _bad_types = [t for t in _slack0 if _slack0[t]['slack'] < 0]
+    if _bad_types:
+        return VerifyResult(
+            'UNSAT', nodes=0, elapsed=0.0,
+            note=f"Type-count budget already blown for {_bad_types}: more pool piece(s) of that "
+                 f"type remain than there are legal empty cells left to hold them -- provably "
+                 f"unsolvable, no search needed.")
+
     def deadline_hit():
         return nodes[0] >= node_budget or (time.time() - start) > time_budget
 
@@ -405,6 +425,7 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
             # delta computation needs to see pos's neighbors' PRE-existing
             # component structure (see stub_and_loop_deltas' docstring).
             stub_delta, loop_delta = stub_and_loop_deltas(pos, dirs, grid)
+            types_legal_here = legal_types_at(pos)
 
             grid[pos] = {'dirs': dirs, 'type': ctype, 'piece': piece_choice, 'fixed': False}
             if _is_placeholder(piece_choice):
@@ -413,6 +434,9 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
                 piece_pos[piece_choice] = pos
             stub_count[0] += stub_delta
             loop_count[0] += loop_delta
+            for _t in types_legal_here:
+                legal_cells[_t] -= 1
+            unplaced_by_type[ctype] -= 1
 
             # Incrementally extend entry_reach: pos was chosen specifically
             # because some entry-connected cell already had an open
@@ -446,6 +470,14 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
                 # module-level comment above MAX_STUBS). Both counts are
                 # monotonic, so once either is exceeded here, no amount of
                 # further placement can bring it back down -- dead branch.
+                ok_local = False
+            if ok_local and any(legal_cells[_t] < unplaced_by_type[_t] for _t in legal_cells):
+                # Type-count budget blown: some structural type now has more
+                # not-yet-placed pool pieces than legal empty cells left to
+                # hold them. Both quantities are monotonic in the direction
+                # that matters (legal_cells only shrinks, unplaced_by_type
+                # only shrinks too, but legal_cells can shrink faster) so
+                # this is checked fresh each time rather than assumed sticky.
                 ok_local = False
             if ok_local:
                 for d in ('N', 'S', 'E', 'W'):

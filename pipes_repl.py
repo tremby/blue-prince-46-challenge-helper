@@ -9,6 +9,7 @@ from pipes_core import (
     PIECES, PieceRole, resolve_piece, ENTRIES,
     allowed_dirs, orientations_for_type, neighbor, OPPOSITE,
     PIECES_BY_TYPE,
+    CONSTRAINED_PIECES, FREE_PIECES, name_position_ok,
 )
 from pipes_state import PuzzleState
 from pipes_constraints import run_all_checks
@@ -111,10 +112,31 @@ Commands:
                                 Example: pieces constrained
                                 Example: pieces free d unplaced
   info <cell>                   Show info about one cell.
+  options <cell>                 For an EMPTY cell: list every still-legal
+                                (type, orientation) combination given the
+                                current pool, grouped by type, ordered by how
+                                many existing neighbor connections each would
+                                complete. Flags the orientation 'place' would
+                                auto-infer, and flags a tie as ambiguous. No
+                                search involved -- just a snapshot of the
+                                current board and pool, so it's cheap to run
+                                after every placement.
   dist <cell>                   Show current graph distance from C1 and B8.
   check                         Run all hard-constraint checks on the CURRENT
                                 (possibly partial) grid. Fast, heuristic-only
                                 for anything not yet fully determined.
+  hints                          Fast LOCAL advice, not a search: for every
+                                cell with an existing connection pointing at
+                                it, which piece types could fully match it
+                                versus only partially (adding a stub); and
+                                which positionally-constrained pieces (rm8,
+                                gar, mir, boi) are running low on valid
+                                positions or already have none left. Cheap
+                                enough to run after every placement, but it's
+                                a necessary-condition check, not a proof --
+                                something that looks fine here can still turn
+                                out to be a problem later. Use 'verify' when
+                                you need a real guarantee.
   verify [nodes] [seconds] [workers]
                                 Run a real backtracking search to see if the
                                 CURRENT partial grid can be completed into a
@@ -474,6 +496,83 @@ def cmd_info(state, args):
     print(state.cell_info(pos))
 
 
+def cmd_options(state, args):
+    """Show every still-legal (structural type, orientation) combination at
+    an empty cell, grouped by type, ordered within each type by how many
+    already-placed neighbors' dangling connections it would complete. This
+    is a pure snapshot of the CURRENT pool and CURRENT board -- no search --
+    so it's cheap enough to run after every placement."""
+    if not args:
+        print("Usage: options <cell>")
+        return
+    pos = parse_cell(args[0])
+
+    if pos in state.grid:
+        c = state.grid[pos]
+        if c['fixed']:
+            print(f"{cell_str(pos)} is a fixed cell ({c['piece']}) -- nothing to place there.")
+        else:
+            print(f"{cell_str(pos)} already holds {_piece_tag(c['piece'])}. "
+                  f"'clear {cell_str(pos)}' first to see fresh options.")
+        return
+
+    allowed = allowed_dirs(pos)
+
+    # What's already reaching toward this (still-empty) cell right now?
+    incoming = []
+    for d in ('N', 'S', 'E', 'W'):
+        nb = neighbor(pos, d)
+        if nb is not None and nb in state.grid and OPPOSITE[d] in state.grid[nb]['dirs']:
+            incoming.append((d, nb))
+    if incoming:
+        stubs_desc = ", ".join(f"{d} (from {cell_str(nb)})" for d, nb in incoming)
+        print(f"{cell_str(pos)}: empty. Incoming connection(s) waiting here: {stubs_desc}")
+    else:
+        print(f"{cell_str(pos)}: empty. No neighbor currently has a connection pointing here.")
+
+    def match_count(o):
+        return sum(1 for d in o if any(d == inc_d for inc_d, _ in incoming))
+
+    any_shown = False
+    for t in ('X', 'T', 'I', 'L', 'D'):
+        orientations = orientations_for_type(t, allowed)
+        if not orientations:
+            continue
+
+        free_left = sum(1 for s in FREE_PIECES if FREE_PIECES[s].type == t and s not in state.piece_pos)
+        constrained_here = sorted(
+            s for s, p in CONSTRAINED_PIECES.items()
+            if p.type == t and s not in state.piece_pos and name_position_ok(s, pos)
+        )
+        if free_left == 0 and not constrained_here:
+            continue  # geometrically possible, but nothing left in the pool that could fill it
+
+        any_shown = True
+        avail_bits = []
+        if free_left:
+            avail_bits.append(f"{free_left} free")
+        if constrained_here:
+            avail_bits.append(", ".join(constrained_here))
+        print(f"\n  {t}  ({'; '.join(avail_bits)})")
+
+        scored = sorted(((o, match_count(o)) for o in orientations), key=lambda x: -x[1])
+        best_score = scored[0][1]
+        best_orientations = [o for o, s in scored if s == best_score]
+        unique_best = len(best_orientations) == 1
+        for o, score in scored:
+            flag = ""
+            if score == best_score:
+                if unique_best:
+                    flag = ("  <- would be auto-inferred" if best_score > 0
+                            else "  <- only orientation possible here")
+                else:
+                    flag = "  <- tied for best (ambiguous)"
+            print(f"      {sorted(o)}   ({score}/{len(o)} connection(s) matched){flag}")
+
+    if not any_shown:
+        print("\n  Nothing in the current pool can legally go here.")
+
+
 def cmd_dist(state, args):
     if not args:
         print("Usage: dist <cell>")
@@ -488,6 +587,51 @@ def cmd_dist(state, args):
 
 def cmd_check(state, args):
     print_checks(state, full=False)
+
+
+def cmd_hints(state, args):
+    import pipes_advise as adv
+
+    stubs, loops = adv.budget_status(state)
+    print(f"Global budget so far: {stubs}/{adv.MAX_STUBS} max stubs used, "
+          f"{loops}/{adv.MAX_LOOPS} max loops used.")
+    print("(This is a fast LOCAL advisor, not a search -- it can tell you a cell or piece is "
+          "definitely stuck, but a cell that looks fine here can still turn out to be a problem "
+          "several moves later. Use 'verify' for a real guarantee.)")
+    print()
+
+    frontier = adv.frontier_report(state)
+    if not frontier:
+        print("No dangling connections yet -- nothing to advise on.")
+    else:
+        print(f"-- {len(frontier)} cell(s) with an existing connection pointing at them --")
+        for row in frontier:
+            pos, requested = row['pos'], row['requested']
+            req_str = ",".join(sorted(requested))
+            line = f"  {cell_str(pos):3s} requests {req_str:5s}"
+            if row['can_fully_match']:
+                line += f"  full match OK with: {','.join(row['can_fully_match'])}"
+            else:
+                line += "  ** NOTHING left in the pool can fully match here **"
+            if row['can_only_partially']:
+                line += f"  (would add a stub if using: {','.join(row['can_only_partially'])})"
+            print(line)
+
+    print()
+    lc = adv.last_chance_report(state)
+    unsatisfiable = [x for x in lc if len(x[2]) == 0]
+    low = [x for x in lc if 0 < len(x[2]) <= 2]
+    if unsatisfiable:
+        print("-- ALREADY UNSATISFIABLE --")
+        for short, pdef, _ in unsatisfiable:
+            print(f"  {short} ({pdef.long}): no valid position left at all.")
+    if low:
+        print("-- Last chance / running low on room --")
+        for short, pdef, candidates in low:
+            print(f"  {short} ({pdef.long}): only {len(candidates)} valid position(s) left: "
+                  f"{', '.join(cell_str(p) for p in candidates)}")
+    if not unsatisfiable and not low:
+        print("No positionally-constrained piece is running low on room yet.")
 
 
 def cmd_verify(state, args):
@@ -621,8 +765,10 @@ DISPATCH = {
     'status': cmd_status, 'st': cmd_status,
     'pieces': cmd_pieces, 'cells': cmd_pieces,
     'info': cmd_info, 'i': cmd_info,
+    'options': cmd_options, 'o': cmd_options,
     'dist': cmd_dist,
     'check': cmd_check, 'c': cmd_check,
+    'hints': cmd_hints,
     'verify': cmd_verify, 'v': cmd_verify,
     'apply': cmd_apply, 'a': cmd_apply,
     'save': cmd_save,
@@ -718,12 +864,15 @@ _COMPLETION_SPECS = {
     'info':  _CELL_ONLY_FIRST,
     'i':     _CELL_ONLY_FIRST,
     'dist':  _CELL_ONLY_FIRST,
+    'options': _CELL_ONLY_FIRST,
+    'o':       _CELL_ONLY_FIRST,
     'pieces': lambda prior, state: FILTER_WORDS,
     'cells':  lambda prior, state: FILTER_WORDS,
     'undo': _NO_ARGS, 'u': _NO_ARGS,
     'show': _NO_ARGS, 's': _NO_ARGS,
     'status': _NO_ARGS, 'st': _NO_ARGS,
     'check': _NO_ARGS, 'c': _NO_ARGS,
+    'hints': _NO_ARGS,
     'verify': _NO_ARGS, 'v': _NO_ARGS,
     'apply': _NO_ARGS, 'a': _NO_ARGS,
     'save': _NO_ARGS,
