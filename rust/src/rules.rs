@@ -1,0 +1,959 @@
+//! Placement-order rules, shared by the live state, the checks, the search,
+//! and the planner.
+//!
+//! The grid grows outwards from the entries. A piece is placed from a
+//! reachable cell with a dangling connection pointing at the empty cell, and
+//! must connect back to it. Some pieces have extra rules judged at placement
+//! time (relative to the cell placed from), or need other pieces placed
+//! first.
+//!
+//! Everything works on a [`Grid`], so it applies equally to the live state,
+//! hypothetical grids, and the search. Placeholder occupants have no rules
+//! of their own.
+
+use crate::geom::{ALL, CellType, Dir, Dirs, Pos, iter_bits, shift};
+use crate::grid::{Cell, ENT_POS, ENTRIES, FOU_POS, Grid, Occupant};
+use crate::pieces::{self, BAL, BOI, FOU, GAL, GAR, LOK, MIR, PMP, POL, PieceId, RM8, SAU, UTI};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::fmt;
+use std::ops::ControlFlow;
+
+/// Pieces which must already be in the grid before the key piece is placed.
+pub fn prerequisites(p: PieceId) -> &'static [PieceId] {
+	match p {
+		RM8 => &[GAL],
+		LOK | PMP | SAU => &[POL],
+		_ => &[],
+	}
+}
+
+/// Pieces whose identity matters to a hard rule. The search keeps track of
+/// exactly where these are; every other pool piece is interchangeable with
+/// the others of its type as far as hard rules go, and is assigned
+/// afterwards to suit the soft preferences.
+pub const HARD_RULE_PIECES: [PieceId; 9] = [BOI, GAL, GAR, LOK, MIR, PMP, POL, RM8, SAU];
+
+/// Orientation rules which don't depend on placement order.
+pub fn orientation_ok(p: PieceId, dirs: Dirs) -> bool {
+	match p {
+		GAR => dirs == Dirs::of(&[Dir::E]) || dirs == Dirs::of(&[Dir::S]),
+		_ => true,
+	}
+}
+
+/// Placement-time orientation rules, judged relative to the side `back` of
+/// the new piece which connects back to the cell it's placed from.
+pub fn source_side_ok(p: PieceId, dirs: Dirs, back: Dir) -> bool {
+	match p {
+		// Walking in from the source and turning right, the other connection
+		// is ahead.
+		RM8 => dirs == Dirs::of(&[back, back.opposite().cw()]),
+		// The connection immediately counter-clockwise of the gap may not be
+		// the one connecting back.
+		BOI => match Dirs::ALL.minus(dirs).single() {
+			Some(gap) => back != gap.ccw(),
+			None => false,
+		},
+		_ => true,
+	}
+}
+
+/// Rules on a piece at a position and orientation, ignoring order.
+pub fn static_ok(occ: Occupant, pos: Pos, dirs: Dirs) -> bool {
+	match occ {
+		Occupant::Any(_) => true,
+		Occupant::Piece(p) => pieces::position_ok(p, pos) && orientation_ok(p, dirs),
+	}
+}
+
+/// Structural types with at least one orientation at `pos`, as a bitmask
+/// by [`CellType::bit`].
+pub fn legal_types_at(pos: Pos) -> u8 {
+	CellType::ALL
+		.into_iter()
+		.filter(|t| t.orientations(pos.allowed_dirs()).next().is_some())
+		.fold(0, |acc, t| acc | t.bit())
+}
+
+// ---- walking over complete connections ---------------------------------------
+
+/// Complete connections, as bitboards: `n` holds the cells whose north
+/// connection is complete, `e` those whose east one is.
+#[derive(Clone, Copy, Debug)]
+pub struct Links {
+	pub n: u64,
+	pub e: u64,
+}
+
+impl Links {
+	pub fn from_conns(conn: [u64; 4]) -> Links {
+		Links {
+			n: conn[Dir::N.index()] & shift(conn[Dir::S.index()], Dir::S),
+			e: conn[Dir::E.index()] & shift(conn[Dir::W.index()], Dir::W),
+		}
+	}
+
+	pub fn of(grid: &Grid, active: u64) -> Links {
+		Links::from_conns(effective_conns(grid, active))
+	}
+
+	/// Cells one complete connection away from some cell in `set`.
+	#[inline]
+	pub fn step(self, set: u64) -> u64 {
+		shift(set & self.n, Dir::N)
+			| (shift(set, Dir::S) & self.n)
+			| shift(set & self.e, Dir::E)
+			| (shift(set, Dir::W) & self.e)
+	}
+
+	/// Everything walkable from `seed` without leaving `within`.
+	#[inline]
+	pub fn flood(self, seed: u64, within: u64) -> u64 {
+		let mut set = seed & within;
+		loop {
+			let next = (set | self.step(set)) & within;
+			if next == set {
+				return set;
+			}
+			set = next;
+		}
+	}
+
+	pub fn edge_count(self) -> u32 {
+		self.n.count_ones() + self.e.count_ones()
+	}
+}
+
+/// Connection bitboards counting an activated mir as having all four.
+pub fn effective_conns(grid: &Grid, active: u64) -> [u64; 4] {
+	let mut conn = grid.conns();
+	for c in &mut conn {
+		*c |= active;
+	}
+	conn
+}
+
+pub fn effective_dirs(grid: &Grid, pos: Pos, active: u64) -> Dirs {
+	if active & pos.bit() != 0 {
+		Dirs::ALL
+	} else {
+		grid.dirs(pos)
+	}
+}
+
+/// Cells with a complete connection to `pos`.
+pub fn walk_neighbors(grid: &Grid, pos: Pos, active: u64) -> impl Iterator<Item = Pos> + '_ {
+	effective_dirs(grid, pos, active)
+		.iter()
+		.filter_map(move |d| {
+			let nb = pos.neighbor(d)?;
+			(grid.is_filled(nb) && effective_dirs(grid, nb, active).contains(d.opposite()))
+				.then_some(nb)
+		})
+}
+
+/// Empty cells which some cell in `set` has a connection pointing at.
+pub fn pointed_at(conn: [u64; 4], set: u64, empty: u64) -> u64 {
+	Dir::ALL
+		.into_iter()
+		.fold(0, |acc, d| acc | shift(set & conn[d.index()], d))
+		& empty
+}
+
+// ---- mir ---------------------------------------------------------------------
+
+/// For mir with its one connection on side `base`: the opposite side, and
+/// the two other sides.
+pub fn mir_sides(base: Dir) -> (Dir, [Dir; 2]) {
+	(base.opposite(), [base.cw(), base.ccw()])
+}
+
+/// If mir at `pos` is activated given the reachable cells, the sides it
+/// was accessed through (opposite, other side). Activation needs reachable
+/// cells with dangling connections pointing at its opposite side and at one
+/// of its two other sides.
+pub fn mir_activation_sides(grid: &Grid, pos: Pos, reachable: u64) -> Option<(Dir, Dir)> {
+	let base = grid.dirs(pos).single()?;
+	let (opp, others) = mir_sides(base);
+	let accessed = |side: Dir| {
+		pos.neighbor(side)
+			.is_some_and(|nb| reachable & nb.bit() != 0 && grid.points_at(nb, pos))
+	};
+	if !accessed(opp) {
+		return None;
+	}
+	others.into_iter().find(|&s| accessed(s)).map(|s| (opp, s))
+}
+
+/// Reachable cells, and activated mirs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Reach {
+	pub reachable: u64,
+	pub active: u64,
+}
+
+impl Reach {
+	pub fn contains(&self, pos: Pos) -> bool {
+		self.reachable & pos.bit() != 0
+	}
+}
+
+/// What's reachable from the entries. mir activation only ever adds
+/// connections, so this iterates to a fixed point.
+pub fn reach(grid: &Grid) -> Reach {
+	let mir = grid.find(MIR);
+	let mut active = 0;
+	loop {
+		let reachable = Links::of(grid, active).flood(ENTRIES & grid.filled(), ALL);
+		let now = match mir {
+			Some(p)
+				if reachable & p.bit() != 0
+					&& mir_activation_sides(grid, p, reachable).is_some() =>
+			{
+				p.bit()
+			}
+			_ => 0,
+		};
+		if now == active {
+			return Reach { reachable, active };
+		}
+		active = now;
+	}
+}
+
+// ---- single placements -------------------------------------------------------
+
+/// A reason a placement is illegal.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Problem {
+	Filled(Pos),
+	OffGrid(Dirs),
+	WrongType(PieceId, Dirs),
+	Position(PieceId, Pos),
+	Orientation(PieceId, Dirs),
+	Prerequisites(PieceId, Vec<PieceId>),
+	NoSource,
+	NotAdjacent { source: Pos, pos: Pos },
+	SourceUnreachable(Pos),
+	MirInactive(Pos),
+	NoConnection { source: Pos, pos: Pos },
+	MustConnectBack { source: Pos, back: Dir },
+	Rm8Turn { source: Pos, right: Dir },
+	BoiSide { source: Pos, back: Dir },
+}
+
+impl fmt::Display for Problem {
+	fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+		match self {
+			Problem::Filled(p) => write!(f, "{p} is already filled"),
+			Problem::OffGrid(d) => write!(f, "{d} would point off the grid"),
+			Problem::WrongType(p, d) => {
+				let t = d.cell_type().map_or("?".into(), |t| t.to_string());
+				write!(f, "{p} is a {} cell, not {t}", p.ctype())
+			}
+			Problem::Position(p, pos) => write!(f, "{p} is not allowed at {pos}"),
+			Problem::Orientation(p, d) => write!(f, "{p} may not be oriented {d}"),
+			Problem::Prerequisites(p, missing) => {
+				let names: Vec<_> = missing.iter().map(|m| m.short()).collect();
+				write!(
+					f,
+					"{p} can only be placed once {} is in the grid",
+					names.join(", ")
+				)
+			}
+			Problem::NoSource => write!(f, "no source cell to place from"),
+			Problem::NotAdjacent { source, pos } => write!(f, "{source} is not adjacent to {pos}"),
+			Problem::SourceUnreachable(s) => {
+				write!(f, "{s} is not reachable yet, so it can't be placed from")
+			}
+			Problem::MirInactive(s) => write!(
+				f,
+				"mir at {s} isn't activated, so it can't be placed from (except through its own connection)"
+			),
+			Problem::NoConnection { source, pos } => {
+				write!(f, "{source} has no connection pointing at {pos}")
+			}
+			Problem::MustConnectBack { source, back } => {
+				write!(
+					f,
+					"the piece must connect back to {source} (needs {})",
+					back.letter()
+				)
+			}
+			Problem::Rm8Turn { source, right } => write!(
+				f,
+				"rm8 placed from {source} must have its other connection to the right ({})",
+				right.letter()
+			),
+			Problem::BoiSide { source, back } => write!(
+				f,
+				"boi may not be placed from {source} in this orientation (its {} connection can't be the one used)",
+				back.letter()
+			),
+		}
+	}
+}
+
+/// Run the placement checks, feeding each problem to `sink`, which can stop
+/// early.
+fn check_placement(
+	grid: &Grid,
+	reach: &Reach,
+	pos: Pos,
+	dirs: Dirs,
+	occ: Occupant,
+	source: Option<Pos>,
+	sink: &mut impl FnMut(Problem) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+	if grid.is_filled(pos) {
+		sink(Problem::Filled(pos))?;
+	}
+	let off = dirs.minus(pos.allowed_dirs());
+	if !off.is_empty() {
+		return sink(Problem::OffGrid(off));
+	}
+	if let Occupant::Piece(p) = occ {
+		if dirs.cell_type() != Some(p.ctype()) {
+			return sink(Problem::WrongType(p, dirs));
+		}
+		if !pieces::position_ok(p, pos) {
+			sink(Problem::Position(p, pos))?;
+		}
+		if !orientation_ok(p, dirs) {
+			sink(Problem::Orientation(p, dirs))?;
+		}
+		let missing: Vec<_> = prerequisites(p)
+			.iter()
+			.copied()
+			.filter(|&q| !grid.has(q))
+			.collect();
+		if !missing.is_empty() {
+			sink(Problem::Prerequisites(p, missing))?;
+		}
+	}
+	let Some(source) = source else {
+		return sink(Problem::NoSource);
+	};
+	let Some(back) = pos.direction_to(source) else {
+		return sink(Problem::NotAdjacent { source, pos });
+	};
+	if !reach.contains(source) {
+		return sink(Problem::SourceUnreachable(source));
+	}
+	if !effective_dirs(grid, source, reach.active).contains(back.opposite()) {
+		if grid.get(source).is_some_and(|c| c.occ.is(MIR)) {
+			sink(Problem::MirInactive(source))?;
+		} else {
+			sink(Problem::NoConnection { source, pos })?;
+		}
+	}
+	if !dirs.contains(back) {
+		sink(Problem::MustConnectBack { source, back })?;
+	} else if let Occupant::Piece(p) = occ
+		&& !source_side_ok(p, dirs, back)
+	{
+		if p == RM8 {
+			sink(Problem::Rm8Turn {
+				source,
+				right: back.opposite().cw(),
+			})?;
+		} else {
+			sink(Problem::BoiSide { source, back })?;
+		}
+	}
+	ControlFlow::Continue(())
+}
+
+/// Why placing `occ` at `pos` with `dirs`, from `source`, would be illegal
+/// right now. Empty if it's legal.
+pub fn placement_problems(
+	grid: &Grid,
+	reach: &Reach,
+	pos: Pos,
+	dirs: Dirs,
+	occ: Occupant,
+	source: Option<Pos>,
+) -> Vec<Problem> {
+	let mut out = Vec::new();
+	let _ = check_placement(grid, reach, pos, dirs, occ, source, &mut |p| {
+		out.push(p);
+		ControlFlow::Continue(())
+	});
+	out
+}
+
+pub fn placement_ok(
+	grid: &Grid,
+	reach: &Reach,
+	pos: Pos,
+	dirs: Dirs,
+	occ: Occupant,
+	source: Pos,
+) -> bool {
+	check_placement(grid, reach, pos, dirs, occ, Some(source), &mut |_| {
+		ControlFlow::Break(())
+	})
+	.is_continue()
+}
+
+/// Every cell `occ` could legally be placed from at `pos` with `dirs`.
+pub fn legal_sources(grid: &Grid, reach: &Reach, pos: Pos, dirs: Dirs, occ: Occupant) -> Vec<Pos> {
+	Dir::ALL
+		.into_iter()
+		.filter_map(|d| pos.neighbor(d))
+		.filter(|&src| placement_ok(grid, reach, pos, dirs, occ, src))
+		.collect()
+}
+
+// ---- whole-layout ordering ---------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct OrderResult {
+	/// (position, source) in a legal placement order.
+	pub order: Vec<(Pos, Pos)>,
+	/// Cells which could never be placed; empty if fully ordered.
+	pub stuck: u64,
+}
+
+impl OrderResult {
+	pub fn ok(&self) -> bool {
+		self.stuck == 0
+	}
+}
+
+/// Find a legal placement order for the non-fixed cells of a layout.
+///
+/// `layout` holds every cell to place, plus the fixed ones; `already` is the
+/// set of cells already placed (their sources aren't re-checked). Pieces are
+/// placed greedily, which is complete: placing a cell never makes another
+/// unplaceable, since every rule only gets easier to satisfy as the grid
+/// fills up.
+pub fn find_order(layout: &Grid, already: u64) -> OrderResult {
+	let mut grid = layout.subset(already);
+	let mut todo = layout.filled() & !grid.filled();
+	let mut order = Vec::with_capacity(todo.count_ones() as usize);
+	loop {
+		let mut progress = false;
+		let mut r = reach(&grid);
+		for pos in iter_bits(todo) {
+			let cell = *layout.get(pos).unwrap();
+			let src = Dir::ALL
+				.into_iter()
+				.filter_map(|d| pos.neighbor(d))
+				.find(|&s| placement_ok(&grid, &r, pos, cell.dirs, cell.occ, s));
+			if let Some(src) = src {
+				grid.set(
+					pos,
+					Cell {
+						from: Some(src),
+						..cell
+					},
+				);
+				todo &= !pos.bit();
+				order.push((pos, src));
+				r = reach(&grid);
+				progress = true;
+			}
+		}
+		if todo == 0 || !progress {
+			return OrderResult { order, stuck: todo };
+		}
+	}
+}
+
+/// Hard-rule problems with a complete layout: static rules, and whether a
+/// legal placement order exists at all.
+pub fn layout_problems(layout: &Grid) -> Vec<String> {
+	let mut out: Vec<String> = layout
+		.iter()
+		.filter(|(pos, c)| !c.is_fixed() && !static_ok(c.occ, *pos, c.dirs))
+		.map(|(pos, c)| format!("{} at {pos} breaks its position/orientation rule", c.occ))
+		.collect();
+	if !out.is_empty() {
+		return out;
+	}
+	let res = find_order(layout, 0);
+	if !res.ok() {
+		let cells: Vec<_> = iter_bits(res.stuck).map(|p| p.to_string()).collect();
+		out.push(format!(
+			"no legal placement order reaches {}",
+			cells.join(", ")
+		));
+	}
+	out
+}
+
+// ---- walking and steps -------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub enum Elevator {
+	Up,
+	Down,
+}
+
+impl fmt::Display for Elevator {
+	fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+		f.write_str(match self {
+			Elevator::Up => "up",
+			Elevator::Down => "down",
+		})
+	}
+}
+
+pub const STARTING_STEPS: i32 = 60;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Player {
+	pub pos: Pos,
+	pub steps: i32,
+	pub elevator: Elevator,
+	pub bal_entries: u32,
+}
+
+impl Default for Player {
+	fn default() -> Player {
+		Player {
+			pos: ENT_POS,
+			steps: STARTING_STEPS,
+			elevator: Elevator::Up,
+			bal_entries: 0,
+		}
+	}
+}
+
+/// A fast-travel link between the pieces' positions. Links involving gar
+/// only exist once both gar and uti are placed.
+struct FastLink {
+	from: PieceId,
+	to: PieceId,
+	cost: u32,
+	needs_up: bool,
+	after: Option<Elevator>,
+}
+
+const FAST_TRAVEL: [FastLink; 6] = {
+	use pieces::ENT;
+	[
+		FastLink {
+			from: FOU,
+			to: ENT,
+			cost: 4,
+			needs_up: true,
+			after: Some(Elevator::Down),
+		},
+		FastLink {
+			from: ENT,
+			to: FOU,
+			cost: 3,
+			needs_up: false,
+			after: Some(Elevator::Up),
+		},
+		FastLink {
+			from: GAR,
+			to: ENT,
+			cost: 3,
+			needs_up: false,
+			after: None,
+		},
+		FastLink {
+			from: ENT,
+			to: GAR,
+			cost: 3,
+			needs_up: false,
+			after: None,
+		},
+		FastLink {
+			from: GAR,
+			to: FOU,
+			cost: 4,
+			needs_up: false,
+			after: Some(Elevator::Up),
+		},
+		FastLink {
+			from: FOU,
+			to: GAR,
+			cost: 5,
+			needs_up: true,
+			after: Some(Elevator::Down),
+		},
+	]
+};
+
+/// Entering bal has a large cost which isn't measured in steps. Routes
+/// count it as this many steps when choosing a path, so they avoid it unless
+/// a detour would be very long; real entries are counted separately.
+pub const BAL_ENTRY_WEIGHT: u32 = 30;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hop {
+	Start,
+	Walk,
+	Fast,
+}
+
+#[derive(Clone, Debug)]
+pub struct Route {
+	/// Steps plus [`BAL_ENTRY_WEIGHT`] per entry into bal.
+	pub weight: u32,
+	pub steps: u32,
+	pub bal_entries: u32,
+	pub path: Vec<(Pos, Hop)>,
+	pub elevator: Elevator,
+}
+
+#[derive(Clone, Copy)]
+struct RouteNode {
+	weight: u32,
+	steps: u32,
+	bals: u32,
+	prev: Option<(usize, Hop)>,
+}
+
+/// Cheapest walks from one place to everywhere reachable, by (position,
+/// elevator) state.
+pub struct Routes {
+	nodes: [Option<RouteNode>; 90],
+	start: usize,
+}
+
+fn state_index(pos: Pos, elev: Elevator) -> usize {
+	pos.index() * 2 + elev as usize
+}
+
+fn state_of(i: usize) -> (Pos, Elevator) {
+	(
+		Pos::from_index(i / 2),
+		if i.is_multiple_of(2) {
+			Elevator::Up
+		} else {
+			Elevator::Down
+		},
+	)
+}
+
+impl Routes {
+	/// Cheapest walks from `start` with the elevator `elevator`.
+	pub fn new(grid: &Grid, reach: &Reach, start: Pos, elevator: Elevator) -> Routes {
+		let place = |p: PieceId| grid.find(p).filter(|&q| reach.contains(q));
+		let gar_links = grid.has(GAR) && grid.has(UTI);
+		let links: Vec<_> = FAST_TRAVEL
+			.iter()
+			.filter(|l| gar_links || (l.from != GAR && l.to != GAR))
+			.filter_map(|l| Some((place(l.from)?, place(l.to)?, l)))
+			.collect();
+		let bal = grid.find(BAL);
+		let mut nodes = [None; 90];
+		let s = state_index(start, elevator);
+		nodes[s] = Some(RouteNode {
+			weight: 0,
+			steps: 0,
+			bals: 0,
+			prev: None,
+		});
+		let mut heap = BinaryHeap::new();
+		heap.push(Reverse((0u32, 0u32, 0u32, s)));
+		while let Some(Reverse((w, steps, bals, cur))) = heap.pop() {
+			if nodes[cur].unwrap().weight < w {
+				continue;
+			}
+			let (pos, elev) = state_of(cur);
+			let mut relax = |nb: Pos, cost: u32, elev2: Elevator, how: Hop| {
+				let entering = bal == Some(nb);
+				let w2 = w + cost + if entering { BAL_ENTRY_WEIGHT } else { 0 };
+				let key = state_index(nb, elev2);
+				if nodes[key].is_none_or(|n: RouteNode| w2 < n.weight) {
+					let node = RouteNode {
+						weight: w2,
+						steps: steps + cost,
+						bals: bals + entering as u32,
+						prev: Some((cur, how)),
+					};
+					nodes[key] = Some(node);
+					heap.push(Reverse((w2, node.steps, node.bals, key)));
+				}
+			};
+			for nb in walk_neighbors(grid, pos, reach.active) {
+				if reach.contains(nb) {
+					relax(nb, 1, elev, Hop::Walk);
+				}
+			}
+			for &(a, b, l) in &links {
+				if a == pos && (!l.needs_up || elev == Elevator::Up) {
+					relax(b, l.cost, l.after.unwrap_or(elev), Hop::Fast);
+				}
+			}
+		}
+		Routes { nodes, start: s }
+	}
+
+	/// The cheapest route to `dest`, over either elevator state; on a tie,
+	/// the one leaving the elevator up.
+	pub fn to(&self, dest: Pos) -> Option<Route> {
+		let up = self.nodes[state_index(dest, Elevator::Up)].map(|n| (n, Elevator::Up));
+		let down = self.nodes[state_index(dest, Elevator::Down)].map(|n| (n, Elevator::Down));
+		let (node, elevator) = match (up, down) {
+			(Some(u), Some(d)) => {
+				if d.0.weight < u.0.weight {
+					d
+				} else {
+					u
+				}
+			}
+			(u, d) => u.or(d)?,
+		};
+		let mut path = Vec::new();
+		let mut cur = state_index(dest, elevator);
+		loop {
+			let n = self.nodes[cur].unwrap();
+			match n.prev {
+				Some((prev, how)) => {
+					path.push((state_of(cur).0, how));
+					cur = prev;
+				}
+				None => {
+					debug_assert_eq!(cur, self.start);
+					path.push((state_of(cur).0, Hop::Start));
+					break;
+				}
+			}
+		}
+		path.reverse();
+		Some(Route {
+			weight: node.weight,
+			steps: node.steps,
+			bal_entries: node.bals,
+			path,
+			elevator,
+		})
+	}
+
+	/// The weight of the cheapest route to `dest`, without building it.
+	pub fn weight_to(&self, dest: Pos) -> Option<u32> {
+		let up = self.nodes[state_index(dest, Elevator::Up)].map(|n| n.weight);
+		let down = self.nodes[state_index(dest, Elevator::Down)].map(|n| n.weight);
+		match (up, down) {
+			(Some(u), Some(d)) => Some(u.min(d)),
+			(u, d) => u.or(d),
+		}
+	}
+}
+
+// ---- global connection budget --------------------------------------------------
+//
+// Counting connection ends: the 45 cells have 89 in total (1 X, 11 T with
+// the fixed ones, 7 I, 12 L, 14 D). An activated mir acts as an X, adding 3.
+// With E complete connections, S dangling ends (stubs), N = 45 cells, and k
+// graphs (1 or 2, one per entry at most): S = ends - 2E, and loops
+// L = E - N + k. So S + 2L = ends - 2N + 2k, which is 2k - 1 without mir
+// activated, or 2k + 2 with it. On a partial grid, stubs and loops already
+// confirmed can't go away again, except when mir activates (turning stubs
+// pointing into it into complete connections).
+
+pub const TOTAL_ENDS: u32 = 89;
+
+/// The final value of stubs + 2 * loops: `joined` if the entries end up in
+/// one graph, `mir_x` if mir ends up activated.
+pub fn connection_cap(joined: bool, mir_x: bool) -> u32 {
+	let k = if joined { 1 } else { 2 };
+	2 * k - 1 + if mir_x { 3 } else { 0 }
+}
+
+/// Dangling ends between filled cells, given connection bitboards.
+pub fn stub_count(filled: u64, conn: [u64; 4]) -> u32 {
+	let n_pairs = filled & shift(filled, Dir::S);
+	let e_pairs = filled & shift(filled, Dir::W);
+	let n = n_pairs & (conn[Dir::N.index()] ^ shift(conn[Dir::S.index()], Dir::S));
+	let e = e_pairs & (conn[Dir::E.index()] ^ shift(conn[Dir::W.index()], Dir::W));
+	n.count_ones() + e.count_ones()
+}
+
+/// How many connected components `cells` falls into under `links`.
+pub fn component_count(links: Links, cells: u64) -> u32 {
+	let mut left = cells;
+	let mut n = 0;
+	while left != 0 {
+		let comp = links.flood(left & left.wrapping_neg(), cells);
+		left &= !comp;
+		n += 1;
+	}
+	n
+}
+
+/// (complete connections, stubs, loops) among the filled cells.
+pub fn count_stubs_and_loops(grid: &Grid, active: u64) -> (u32, u32, u32) {
+	let conn = effective_conns(grid, active);
+	let links = Links::from_conns(conn);
+	let edges = links.edge_count();
+	let stubs = stub_count(grid.filled(), conn);
+	let loops = edges + component_count(links, grid.filled()) - grid.len() as u32;
+	(edges, stubs, loops)
+}
+
+/// Could mir still end up activated? (True if it isn't placed yet.)
+pub fn mir_activation_possible(grid: &Grid) -> bool {
+	let Some(pos) = grid.find(MIR) else {
+		return true;
+	};
+	let Some(base) = grid.dirs(pos).single() else {
+		return false;
+	};
+	let (opp, others) = mir_sides(base);
+	let could_point = |side: Dir| {
+		pos.neighbor(side)
+			.is_some_and(|nb| !grid.is_filled(nb) || grid.points_at(nb, pos))
+	};
+	could_point(opp) && others.into_iter().any(could_point)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Budget {
+	pub stubs: u32,
+	pub loops: u32,
+	pub used: u32,
+	pub cap: u32,
+	pub joined: bool,
+	pub mir_active: bool,
+}
+
+/// The connection budget for a (possibly partial) grid.
+pub fn budget(grid: &Grid) -> Budget {
+	let r = reach(grid);
+	let (_, stubs, loops) = count_stubs_and_loops(grid, r.active);
+	let joined = r.contains(ENT_POS) && r.contains(FOU_POS) && same_graph(grid, r.active);
+	let mir_x = r.active != 0 || mir_activation_possible(grid);
+	Budget {
+		stubs,
+		loops,
+		used: stubs + 2 * loops,
+		cap: connection_cap(joined, mir_x),
+		joined,
+		mir_active: r.active != 0,
+	}
+}
+
+fn same_graph(grid: &Grid, active: u64) -> bool {
+	Links::of(grid, active).flood(ENT_POS.bit(), grid.filled()) & FOU_POS.bit() != 0
+}
+
+// ---- counting room -------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TypeSlack {
+	/// Empty cells where the type is geometrically legal.
+	pub legal_cells: u32,
+	/// Pool pieces of the type not yet placed.
+	pub unplaced: u32,
+}
+
+impl TypeSlack {
+	pub fn slack(&self) -> i32 {
+		self.legal_cells as i32 - self.unplaced as i32
+	}
+}
+
+/// For each type (by [`CellType::index`]), how much room is left. Every
+/// remaining pool piece must go somewhere its type is legal, so negative
+/// slack means it's already impossible.
+pub fn type_slack(grid: &Grid) -> [TypeSlack; 5] {
+	let mut out = [TypeSlack {
+		legal_cells: 0,
+		unplaced: 0,
+	}; 5];
+	for (t, s) in CellType::ALL.into_iter().zip(&mut out) {
+		s.unplaced = pieces::POOL_TOTALS[t.index()] as u32;
+	}
+	for pos in Pos::all() {
+		match grid.get(pos) {
+			None => {
+				let legal = legal_types_at(pos);
+				for t in CellType::ALL {
+					if legal & t.bit() != 0 {
+						out[t.index()].legal_cells += 1;
+					}
+				}
+			}
+			Some(c) if !c.is_fixed() => {
+				if let Some(t) = c.dirs.cell_type() {
+					out[t.index()].unplaced -= 1;
+				}
+			}
+			Some(_) => {}
+		}
+	}
+	out
+}
+
+/// Empty cells where `p` could still go, by its type and position rule
+/// alone.
+pub fn room_for(grid: &Grid, p: PieceId) -> Vec<Pos> {
+	Pos::all()
+		.filter(|&pos| {
+			!grid.is_filled(pos)
+				&& pieces::position_ok(p, pos)
+				&& legal_types_at(pos) & p.ctype().bit() != 0
+		})
+		.collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::pieces::*;
+
+	fn d(s: &str) -> Dirs {
+		Dirs::parse(s).unwrap()
+	}
+
+	fn c(s: &str) -> Pos {
+		Pos::parse(s).unwrap()
+	}
+
+	#[test]
+	fn rm8_turns_right() {
+		// Entering from the east (heading west), right is north.
+		assert!(source_side_ok(RM8, d("NE"), Dir::E));
+		// Entering from the north (heading south), right is west, not east.
+		assert!(!source_side_ok(RM8, d("NE"), Dir::N));
+	}
+
+	#[test]
+	fn boi_forbidden_side() {
+		assert!(source_side_ok(BOI, d("WSE"), Dir::S));
+		assert!(source_side_ok(BOI, d("WSE"), Dir::E));
+		assert!(!source_side_ok(BOI, d("WSE"), Dir::W));
+		assert!(!source_side_ok(BOI, d("SEN"), Dir::S));
+		assert!(!source_side_ok(BOI, d("ENW"), Dir::E));
+		assert!(!source_side_ok(BOI, d("NWS"), Dir::N));
+	}
+
+	#[test]
+	fn caps() {
+		assert_eq!(connection_cap(true, false), 1);
+		assert_eq!(connection_cap(false, false), 3);
+		assert_eq!(connection_cap(true, true), 4);
+		assert_eq!(connection_cap(false, true), 6);
+	}
+
+	#[test]
+	fn initial_budget() {
+		let g = Grid::new();
+		let b = budget(&g);
+		assert_eq!((b.stubs, b.loops, b.joined), (0, 0, false));
+		let r = reach(&g);
+		assert_eq!(r.reachable, ENTRIES);
+	}
+
+	#[test]
+	fn routes_fast_travel() {
+		let mut g = Grid::new();
+		g.set(c("C2"), Cell::new(d("NS"), Occupant::Piece(GAL)));
+		let r = reach(&g);
+		let routes = Routes::new(&g, &r, c("C2"), Elevator::Up);
+		let route = routes.to(c("B8")).unwrap();
+		assert_eq!(route.steps, 4);
+		assert_eq!(route.elevator, Elevator::Up);
+		let from_fou = Routes::new(&g, &r, c("B8"), Elevator::Down);
+		assert!(from_fou.to(c("C1")).is_none());
+	}
+}
