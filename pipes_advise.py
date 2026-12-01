@@ -18,7 +18,7 @@ from pipes_core import (
     allowed_dirs, orientations_for_type, neighbor, OPPOSITE, cell_str, all_cells,
     CONSTRAINED_PIECES, FREE_PIECES, name_position_ok,
 )
-from pipes_verify import count_stubs_and_loops, MAX_STUBS, MAX_LOOPS
+import pipes_rules as rules
 
 STRUCTURAL_TYPES = ('X', 'T', 'I', 'L', 'D')
 
@@ -115,6 +115,5 @@ def last_chance_report(state):
 
 
 def budget_status(state):
-    """(stubs_so_far, loops_so_far) against the global caps, for display."""
-    _, stubs, loops = count_stubs_and_loops(state.grid)
-    return stubs, loops
+    """The global connection budget so far; see rules.budget."""
+    return rules.budget(state.grid)

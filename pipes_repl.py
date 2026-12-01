@@ -14,6 +14,7 @@ from pipes_core import (
 from pipes_state import PuzzleState
 from pipes_constraints import run_all_checks
 from pipes_verify import verify, verify_parallel
+import pipes_rules as rules
 from itertools import zip_longest
 from shutil import get_terminal_size
 from math import ceil
@@ -41,32 +42,32 @@ ROLE_MARK = {PieceRole.FIXED: '#', PieceRole.CONSTRAINED: '*', PieceRole.FREE: '
 
 HELP = """
 Commands:
-  place <cell> <piece> [dir...]  Place a piece. The cell, direction(s), and
-                                piece name can be given in ANY ORDER -- each
-                                argument is recognized by what it looks like
-                                (a cell reference is exactly 2 characters, a
-                                piece name never is, and directions are their
-                                own fixed small set of words). dirs = a
-                                combination of N,S,E,W, comma- or space-
-                                separated within one argument, e.g. "N,E" or
-                                "NE", or given as separate arguments.
-                                <piece> names its short code or long alias
-                                (case-insensitive) -- every cell has an
-                                identity, so name the specific piece you're
-                                placing. Use 'pieces' to browse available ones.
-                                If <cell> is already occupied (and not one of
-                                the fixed cells), it is REPLACED: the old
-                                occupant is returned to the pool first.
+  place <cell> <piece> [dir...] [from <cell>]
+                                Place a piece in an empty cell. The cell,
+                                direction(s), and piece name can be given in
+                                ANY ORDER -- each argument is recognized by
+                                what it looks like (a cell reference is
+                                exactly 2 characters, a piece name never is,
+                                and directions are their own fixed small set
+                                of words). dirs = a combination of N,S,E,W,
+                                comma- or space-separated within one
+                                argument, e.g. "N,E" or "NE", or given as
+                                separate arguments. <piece> names its short
+                                code or long alias (case-insensitive).
+                                The piece is placed FROM a reachable
+                                neighbour with a connection pointing at the
+                                cell, and must connect back to it. If more
+                                than one neighbour could be the source, you
+                                can name it with "from <cell>"; otherwise
+                                it's the one you're standing in if
+                                possible, or else the cheapest to walk to.
+                                You walk to the source first, spending steps.
                                 THE DIRECTION CAN BE OMITTED ENTIRELY: with
                                 just a cell and a piece, the orientation is
-                                inferred as whichever geometrically valid
-                                orientation matches the most already-placed
-                                neighbors' dangling connections. If more than
-                                one orientation ties for that (including a
-                                tie at zero, when nothing nearby connects to
-                                it and more than one orientation is still
-                                possible), you'll be told it's ambiguous and
-                                asked to specify explicitly instead.
+                                inferred as whichever legal orientation
+                                matches the most already-placed neighbors'
+                                dangling connections. If more than one ties,
+                                you'll be asked to specify one.
                                 Example: place A5 S gar
                                 Example: place S gar A5        (same thing --
                                                                  order doesn't
@@ -79,29 +80,35 @@ Commands:
                                                           works whenever the
                                                           board already
                                                           determines it)
-                                Example: place A5 N elbow    (replaces whatever
-                                                               was at A5 with
-                                                               the free piece
-                                                               'elb', returning
-                                                               the old one)
+                                Example: place C8 rm8 from B8
   clear [target...]             Remove one or more pieces and return them to
                                 the pool. Each target is EITHER a cell
                                 reference (e.g. A5) OR a piece name, short or
                                 long (e.g. gar / garden) -- mix and match
                                 freely, any number. With NO arguments, clears
-                                the entire grid (fixed cells kept). A multi-
-                                target or clear-everything call is invalid
-                                atomically -- if any target can't be cleared,
-                                NOTHING is cleared -- and undoes as a single
-                                step no matter how many cells it touched.
+                                the entire grid (fixed cells kept). Every
+                                later placement must still be possible
+                                without the cleared pieces (if need be from a
+                                different source cell), or nothing is
+                                cleared. Steps aren't refunded; use undo to
+                                rewind those too. A multi-target or
+                                clear-everything call undoes as a single step.
                                 Example: clear A5
                                 Example: clear A5 gar B2 nibend
                                 Example: clear             (wipes everything)
   undo                          Undo the last change as a single step, even
                                 if it touched many cells at once (apply, a
                                 multi-target clear, or clear-everything all
-                                count as one step here).
+                                count as one step here). Your position,
+                                steps, and the elevator are restored too.
   show                          Print the grid.
+  steps [n | +n | -n]           Show the step count, or set it, or adjust it
+                                (other things in play can add steps).
+  goto <cell>                   Walk to a reachable cell by the cheapest
+                                route (fast travel included), spending steps.
+  at <cell>                     Say you're standing in <cell>, without
+                                spending anything (a correction).
+  elevator [up|down]            Show or set the elevator's state.
   status                        Show pool counts by type (free remaining /
                                 constrained placed & pending).
   pieces [filter...]            List pieces from the roster. Filters (any
@@ -121,10 +128,13 @@ Commands:
                                 search involved -- just a snapshot of the
                                 current board and pool, so it's cheap to run
                                 after every placement.
-  dist <cell>                   Show current graph distance from C1 and B8.
-  check                         Run all hard-constraint checks on the CURRENT
-                                (possibly partial) grid. Fast, heuristic-only
-                                for anything not yet fully determined.
+  dist <cell>                   Show the cheapest walk to <cell> from where
+                                you are, and the graph distance from C1/B8.
+  check                         Status of the CURRENT grid: progress, the
+                                connection budget, pieces with rules still
+                                to place (and how much room they have left),
+                                and the soft preferences. Hard rules are
+                                enforced as each piece is placed.
   hints                          Fast LOCAL advice, not a search: for every
                                 cell with an existing connection pointing at
                                 it, which piece types could fully match it
@@ -140,16 +150,15 @@ Commands:
   verify [nodes] [seconds] [workers]
                                 Run a real backtracking search to see if the
                                 CURRENT partial grid can be completed into a
-                                full legal solution. Defaults: 200000 nodes,
-                                20 seconds, and workers = your CPU count (set
+                                full legal solution. Defaults: 2000000 nodes,
+                                60 seconds, and workers = your CPU count (set
                                 workers to 1 to force single-process). With
-                                workers > 1, nodes/seconds apply PER WORKER
-                                PROCESS (they run concurrently, splitting the
-                                search at the most-constrained empty cell --
-                                see the README for the caveats on UNSAT/UNKNOWN
-                                with multiple workers). Reports SAT (with a
-                                step-by-step list of place commands to reach
-                                it, ordered outward from the entries), UNSAT
+                                workers > 1, the search is split at the
+                                most-constrained empty cell (see the README
+                                for the caveats on UNSAT/UNKNOWN). Reports SAT
+                                (with a plan: each placement, the cell to
+                                place it from, the walk there, and the steps
+                                left after it, flagged if below 1), UNSAT
                                 (provably impossible), or UNKNOWN (budget ran
                                 out first).
   apply                          Commit the step list from the last successful
@@ -174,9 +183,23 @@ kind of word at every position.
 """
 
 
-def print_checks(state, full=False):
-    for name, status, msg in run_all_checks(state, full=full):
+def print_checks(state):
+    for name, status, msg in run_all_checks(state):
         print(f"  [{status:9s}] {name:12s} {msg}")
+
+
+def _route_str(path):
+    """'C1 > C2 >> B8' style description of a route (>> for fast travel)."""
+    out = cell_str(path[0][0])
+    for pos, how in path[1:]:
+        out += (" >> " if how == 'fast' else " > ") + cell_str(pos)
+    return out
+
+
+def _player_str(state):
+    pl = state.player
+    return (f"You're in {cell_str(pl['pos'])} with {pl['steps']} step(s) left; "
+            f"elevator {pl['elevator']}; bal entered {pl['bal_entries']} time(s).")
 
 
 def _piece_tag(short):
@@ -184,7 +207,7 @@ def _piece_tag(short):
     return f"{short} ({pdef.long})"
 
 
-def _infer_orientation(state, pos, ctype):
+def _infer_orientation(state, pos, ctype, short=None):
     """Try to infer a placement orientation at `pos` for a piece of
     structural type `ctype`, when no direction was given at all: among every
     geometrically valid orientation, pick whichever matches the most
@@ -201,9 +224,15 @@ def _infer_orientation(state, pos, ctype):
     it's the only one that connects to what's already there, AND a unique
     orientation because grid-edge geometry only leaves one option regardless
     of any stub (that case just always scores the same on every candidate,
-    trivially unique when there's only one candidate to begin with)."""
+    trivially unique when there's only one candidate to begin with). With
+    `short` given, only orientations it could legally be placed in right now
+    are considered (if there are any)."""
     allowed = allowed_dirs(pos)
     orientations = orientations_for_type(ctype, allowed)
+    if short is not None and pos not in state.grid:
+        legal = [o for o in orientations if state.legal_sources(pos, o, short)]
+        if legal:
+            orientations = legal
     if not orientations:
         return None, 0, []
 
@@ -256,6 +285,16 @@ def cmd_place(state, args):
     piece_val, extra_pieces = None, []
     dirs_accum = set()
     unknown = []
+    source = None
+
+    args = list(args)
+    if 'from' in [a.lower() for a in args]:
+        i = [a.lower() for a in args].index('from')
+        if i + 1 >= len(args):
+            print("'from' needs a cell after it, e.g. 'from C1'.")
+            return
+        source = parse_cell(args[i + 1])
+        del args[i:i + 2]
 
     for tok in args:
         kind, val = _classify_place_token(tok)
@@ -281,7 +320,7 @@ def cmd_place(state, args):
     )
     if can_try_inference:
         ctype = PIECES[piece_val].type
-        best, score, tied = _infer_orientation(state, cell_val, ctype)
+        best, score, tied = _infer_orientation(state, cell_val, ctype, piece_val)
         if best is not None:
             dirs_accum = set(best)
             if score > 0:
@@ -324,16 +363,15 @@ def cmd_place(state, args):
 
     pos = cell_val
     dirs = frozenset(dirs_accum)
-    prev = state.place(pos, dirs, piece_val)
-    if prev is not None:
-        msg = (f"Replaced {cell_str(pos)}: was {prev['type']} {sorted(prev['dirs'])} "
-               f"[{_piece_tag(prev['piece'])}], now {state.grid[pos]['type']} {sorted(dirs)} "
-               f"[{_piece_tag(piece_val)}]. Old piece returned to the pool.")
-    else:
-        msg = f"Placed {cell_str(pos)} as {state.grid[pos]['type']} {sorted(dirs)} [{_piece_tag(piece_val)}]."
+    src, route = state.place(pos, dirs, piece_val, source)
+    msg = (f"Placed {cell_str(pos)} as {state.grid[pos]['type']} {sorted(dirs)} "
+           f"[{_piece_tag(piece_val)}] from {cell_str(src)}.")
     if inferred_note:
         msg += f"  ({inferred_note})"
     print(msg)
+    if route is not None:
+        print(f"Walked {_route_str(route[3])}: {route[1]} step(s)"
+              + (f", entering bal {route[2]} time(s)" if route[2] else "") + ".")
 
     cmd_show(state, [])
 
@@ -366,9 +404,7 @@ def cmd_clear(state, args):
         if not targets:
             print("Nothing to clear -- the grid only has the fixed cells on it.")
             return
-        with state.batch():
-            for pos in targets:
-                state.clear(pos)
+        state.clear_many(targets)
         print(f"Cleared the entire grid: {len(targets)} cell(s) returned to the pool "
               f"(fixed cells kept). Undo reverts all of it in one step.")
 
@@ -388,11 +424,8 @@ def cmd_clear(state, args):
         seen.add(pos)
         resolved.append((tok, pos))
 
-    with state.batch():
-        cleared = []
-        for tok, pos in resolved:
-            prev = state.clear(pos)
-            cleared.append((pos, prev))
+    removed = state.clear_many([pos for _, pos in resolved])
+    cleared = [(pos, removed[pos]) for _, pos in resolved]
 
     if len(cleared) == 1:
         pos, prev = cleared[0]
@@ -407,7 +440,9 @@ def cmd_clear(state, args):
 
 def cmd_undo(state, args):
     positions = state.undo()
-    if len(positions) == 1:
+    if not positions:
+        print("Undid last change.")
+    elif len(positions) == 1:
         print(f"Undid last change at {cell_str(positions[0])}.")
     else:
         cells = ", ".join(cell_str(p) for p in positions)
@@ -451,6 +486,7 @@ def cmd_show(state, args):
 
     for (grid, status) in zip_longest(grid_lines, status_lines):
         print(f"{(grid or ""): <{grid_width + len(grid or "") - len(ANSIString(grid or ""))}}{" "*gap_width}{status or ""}")
+    print(_player_str(state))
 
 
 def cmd_status(state, args):
@@ -582,19 +618,61 @@ def cmd_dist(state, args):
     d_b8 = state.bfs_from([parse_cell('B8')])
     dc1 = d_c1.get(pos, 'unreachable')
     db8 = d_b8.get(pos, 'unreachable')
-    print(f"{cell_str(pos)}: distance from C1 = {dc1}, distance from B8 = {db8}")
+    print(f"{cell_str(pos)}: graph distance from C1 = {dc1}, from B8 = {db8}")
+    route = state.route_to(pos)
+    if route is None:
+        print(f"Can't walk there from {cell_str(state.player['pos'])}.")
+    else:
+        _, steps, bals, path, elev = route
+        print(f"Cheapest walk from {cell_str(state.player['pos'])}: {_route_str(path)}, "
+              f"{steps} step(s)" + (f", entering bal {bals} time(s)" if bals else "")
+              + f"; elevator {elev} afterwards.")
+
+
+def cmd_steps(state, args):
+    if args:
+        a = args[0]
+        if a[0] in '+-':
+            state.set_steps(state.player['steps'] + int(a))
+        else:
+            state.set_steps(int(a))
+    print(_player_str(state))
+
+
+def cmd_goto(state, args):
+    if not args:
+        print("Usage: goto <cell>")
+        return
+    route = state.move_to(parse_cell(args[0]))
+    print(f"Walked {_route_str(route[3])}: {route[1]} step(s)"
+          + (f", entering bal {route[2]} time(s)" if route[2] else "") + ".")
+    print(_player_str(state))
+
+
+def cmd_at(state, args):
+    if not args:
+        print("Usage: at <cell>")
+        return
+    state.set_position(parse_cell(args[0]))
+    print(_player_str(state))
+
+
+def cmd_elevator(state, args):
+    if args:
+        state.set_elevator(args[0].lower())
+    print(_player_str(state))
 
 
 def cmd_check(state, args):
-    print_checks(state, full=False)
+    print_checks(state)
 
 
 def cmd_hints(state, args):
     import pipes_advise as adv
 
-    stubs, loops = adv.budget_status(state)
-    print(f"Global budget so far: {stubs}/{adv.MAX_STUBS} max stubs used, "
-          f"{loops}/{adv.MAX_LOOPS} max loops used.")
+    b = adv.budget_status(state)
+    print(f"Global connection budget so far: stubs + 2 * loops = {b['used']} "
+          f"(at most {b['cap']} in the finished grid).")
     print("(This is a fast LOCAL advisor, not a search -- it can tell you a cell or piece is "
           "definitely stuck, but a cell that looks fine here can still turn out to be a problem "
           "several moves later. Use 'verify' for a real guarantee.)")
@@ -635,14 +713,14 @@ def cmd_hints(state, args):
 
 
 def cmd_verify(state, args):
-    nodes = int(args[0]) if len(args) > 0 else 200000
-    seconds = float(args[1]) if len(args) > 1 else 20.0
+    nodes = int(args[0]) if len(args) > 0 else 2000000
+    seconds = float(args[1]) if len(args) > 1 else 60.0
     default_workers = max(1, os.cpu_count() or 1)
     workers = int(args[2]) if len(args) > 2 else default_workers
 
     if workers > 1:
         print(f"Running backtracking verification across {workers} worker process(es) "
-              f"(node budget={nodes}/worker, time budget={seconds}s/worker)...")
+              f"(node budget={nodes}, time budget={seconds}s)...")
         res = verify_parallel(state, node_budget=nodes, time_budget=seconds, workers=workers)
     else:
         print(f"Running backtracking verification (node budget={nodes}, time budget={seconds}s)...")
@@ -654,43 +732,38 @@ def cmd_verify(state, args):
     if res.result != 'SAT':
         return
 
-    tmp = PuzzleState.__new__(PuzzleState)
+    plan = res.plan
+    tmp = PuzzleState()
     tmp.grid = res.assignment
     tmp.piece_pos = {c['piece']: pos for pos, c in res.assignment.items()}
-    tmp.history = []
-    tmp.pending_plan = None
     print()
     print(tmp.render())
-    print()
-    print("Full-grid constraint check on this witness solution:")
-    for name, status, msg in run_all_checks(tmp, full=True):
-        print(f"  [{status:9s}] {name:12s} {msg}")
 
-    new_cells = [pos for pos in res.assignment if pos not in state.grid]
-    if not new_cells:
+    if not plan.steps:
         print()
         print("The current grid IS already the full solution -- nothing left to place.")
         return
 
-    # order the steps outward from the entries, so applying them one at a time
-    # reads like the "solve outward" workflow rather than an arbitrary dump.
-    dist = tmp.bfs_from(ENTRIES)
-    new_cells.sort(key=lambda pos: (dist.get(pos, 10**6), cell_str(pos)))
-
-    steps = []
-    for pos in new_cells:
-        c = res.assignment[pos]
-        steps.append({'pos': pos, 'dirs': c['dirs'], 'piece': c['piece']})
-    state.pending_plan = steps
-
+    state.pending_plan = plan.steps
     print()
-    print(f"To reach this solution from the CURRENT grid, place these {len(steps)} piece(s), "
-          f"in this order (outward from the entries):")
-    for i, st in enumerate(steps, 1):
+    print(f"To reach this solution from the CURRENT grid, place these {len(plan.steps)} piece(s) "
+          f"in this order (cheapest walk first; '!' marks step counts below 1):")
+    for i, st in enumerate(plan.steps, 1):
         dirs_str = ",".join(sorted(st['dirs']))
         pdef = PIECES[st['piece']]
-        print(f"  {i:2d}. place {cell_str(st['pos']):3s} {dirs_str:5s} {st['piece']}   ({pdef.long}, {pdef.type})")
+        walk = f"walk {st['walk']:2d}" if st['walk'] else "       "
+        flag = "!" if st['steps_left'] < 1 else " "
+        bal = "  (enters bal)" if st['bal_entries'] else ""
+        print(f"  {i:2d}. place {cell_str(st['pos']):3s} {dirs_str:5s} {st['piece']} "
+              f"from {cell_str(st['source'])}   {walk}  steps left {st['steps_left']:3d}{flag}"
+              f"   ({pdef.long}, {pdef.type}){bal}")
     print()
+    print(f"Projected steps left at the end: {plan.final_player['steps']}"
+          + (f" -- below 1 at the lowest ({plan.lowest_steps}), so you'd need more steps."
+             if plan.lowest_steps < 1 else ".")
+          + f" bal entered {plan.bal_entries} time(s) on the way.")
+    if plan.mir_note:
+        print(plan.mir_note)
     print("Type 'apply' to commit all of these to the grid now, or run the place commands yourself.")
 
 
@@ -698,13 +771,13 @@ def cmd_apply(state, args):
     plan = state.pending_plan
     if not plan:
         print("No pending verify solution to apply. Run 'verify' first (and don't change the "
-              "grid in between -- any place/clear/undo invalidates the pending plan).")
+              "grid in between -- any change invalidates the pending plan).")
         return
     applied = 0
     with state.batch():
         for step in plan:
             try:
-                state.place(step['pos'], step['dirs'], step['piece'])
+                state.place(step['pos'], step['dirs'], step['piece'], step['source'])
                 applied += 1
             except Exception as e:
                 print(f"Stopped after applying {applied}/{len(plan)} placements: {e}")
@@ -717,14 +790,19 @@ def cmd_apply(state, args):
 
 
 def serialize(state):
-    data = {'placed': []}
-    for pos, c in state.grid.items():
-        if c['fixed']:
-            continue
+    data = {'placed': [], 'player': {
+        'pos': cell_str(state.player['pos']),
+        'steps': state.player['steps'],
+        'elevator': state.player['elevator'],
+        'bal_entries': state.player['bal_entries'],
+    }}
+    for pos in state.order:
+        c = state.grid[pos]
         data['placed'].append({
             'pos': cell_str(pos),
             'dirs': sorted(c['dirs']),
             'piece': c['piece'],
+            'from': cell_str(c['from']),
         })
     return data
 
@@ -739,20 +817,33 @@ def cmd_save(state, args):
 
 
 def cmd_load(state, args):
+    """Load a saved state. Files saved before placement order was recorded
+    have no source cells; their placements are put in a legal order
+    automatically, if there is one."""
     if not args:
         print("Usage: load <file>")
         return
     with open(args[0]) as f:
         data = json.load(f)
-    new_state = PuzzleState()
+    placements = []
     for item in data['placed']:
-        pos = parse_cell(item['pos'])
-        dirs = parse_dirs(" ".join(item['dirs']))
-        new_state.place(pos, dirs, item['piece'])
-    state.grid = new_state.grid
-    state.piece_pos = new_state.piece_pos
-    state.history = new_state.history
-    print(f"Loaded {args[0]} ({len(state.history)} placements).")
+        placements.append((
+            parse_cell(item['pos']),
+            parse_dirs(" ".join(item['dirs'])),
+            resolve_piece(item['piece']),
+            parse_cell(item['from']) if item.get('from') else None,
+        ))
+    with state.batch():
+        new_state = PuzzleState()
+        new_state.load_placements(placements)
+        state.grid = new_state.grid
+        state.piece_pos = new_state.piece_pos
+        state.order = new_state.order
+        pl = data.get('player')
+        if pl:
+            state.player = {'pos': parse_cell(pl['pos']), 'steps': pl['steps'],
+                            'elevator': pl['elevator'], 'bal_entries': pl.get('bal_entries', 0)}
+    print(f"Loaded {args[0]} ({len(state.order)} placements).")
 
     cmd_show(state, [])
 
@@ -767,6 +858,10 @@ DISPATCH = {
     'info': cmd_info, 'i': cmd_info,
     'options': cmd_options, 'o': cmd_options,
     'dist': cmd_dist,
+    'steps': cmd_steps,
+    'goto': cmd_goto, 'g': cmd_goto,
+    'at': cmd_at,
+    'elevator': cmd_elevator,
     'check': cmd_check, 'c': cmd_check,
     'hints': cmd_hints,
     'verify': cmd_verify, 'v': cmd_verify,
@@ -787,11 +882,6 @@ POOL_PIECE_TOKENS = sorted(
     {short for short, p in PIECES.items() if p.role != PieceRole.FIXED}
     | {p.long for p in PIECES.values() if p.role != PieceRole.FIXED}
 )
-# The 3 fixed cells can never be placed onto (place() always rejects them),
-# so leave them out of place's cell-slot suggestions -- unlike an ordinary
-# already-occupied cell, which IS a valid target (place replaces it).
-_FIXED_CELL_STRS = {cell_str(p.pos) for p in PIECES.values() if p.role == PieceRole.FIXED}
-PLACE_CELL_WORDS = [w for w in CELL_WORDS if w not in _FIXED_CELL_STRS]
 
 # Per-command completion: given (a) the list of argument tokens ALREADY fully
 # typed (not including the command word, not including the word currently
@@ -806,27 +896,39 @@ _NO_ARGS = lambda prior, state: []
 
 def _place_completion(prior, state):
     """`place` takes its cell/directions/piece in ANY order (see
-    _classify_place_token) -- there's no chronological requirement that a
-    direction come before the piece or vice versa, only that the FINAL
-    command has exactly one cell, one piece, and >=1 direction. So every
-    category that hasn't been satisfied YET stays on the table regardless of
-    what else has been typed: cell references (unless one's already given),
-    direction words (always -- more than one can be given, in any position),
-    and piece names (unless one's already given). Suggestions are also
-    state-aware: a fixed cell is never offered (place always rejects it,
-    unlike an ordinary occupied cell, which IS a valid target since place
-    replaces it), and a piece that's already placed somewhere else is never
-    offered (placing a duplicate always fails)."""
-    has_cell = has_piece = False
-    for tok in prior:
-        kind, _ = _classify_place_token(tok)
+    _classify_place_token), plus an optional "from <cell>". Every category
+    that hasn't been given yet stays on the table: the target cell (only
+    empty cells something reachable points at), direction words (always --
+    more than one can be given), piece names (only unplaced ones), and
+    "from". Right after "from", only reachable cells are offered (the
+    target's neighbours pointing at it, if the target is known)."""
+    import pipes_constraints
+    has_cell = has_piece = has_from = False
+    target = None
+    for i, tok in enumerate(prior):
+        if tok.lower() == 'from':
+            has_from = True
+            continue
+        if i > 0 and prior[i - 1].lower() == 'from':
+            continue
+        kind, val = _classify_place_token(tok)
         if kind == 'cell':
             has_cell = True
+            target = val
         elif kind == 'piece':
             has_piece = True
+    reachable, active = state.reach()
+    if prior and prior[-1].lower() == 'from':
+        if target is not None:
+            return [cell_str(nb) for d in DIRECTION_WORDS
+                    if (nb := neighbor(target, d)) is not None and nb in reachable
+                    and OPPOSITE[d] in rules.effective_dirs(state.grid, nb, active)]
+        return [cell_str(p) for p in reachable]
     pool = list(DIRECTION_WORDS)
+    if not has_from:
+        pool.append('from')
     if not has_cell:
-        pool += PLACE_CELL_WORDS
+        pool += [cell_str(p) for p in pipes_constraints.frontier(state, reachable, active)]
     if not has_piece:
         already_placed = set(state.piece_pos.keys())
         pool += [tok for tok in POOL_PIECE_TOKENS if resolve_piece(tok) not in already_placed]
@@ -864,6 +966,11 @@ _COMPLETION_SPECS = {
     'info':  _CELL_ONLY_FIRST,
     'i':     _CELL_ONLY_FIRST,
     'dist':  _CELL_ONLY_FIRST,
+    'goto':  _CELL_ONLY_FIRST,
+    'g':     _CELL_ONLY_FIRST,
+    'at':    _CELL_ONLY_FIRST,
+    'steps': _NO_ARGS,
+    'elevator': lambda prior, state: ['up', 'down'] if len(prior) == 0 else [],
     'options': _CELL_ONLY_FIRST,
     'o':       _CELL_ONLY_FIRST,
     'pieces': lambda prior, state: FILTER_WORDS,

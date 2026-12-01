@@ -1,274 +1,167 @@
 """
-Hard-constraint checkers.
+Status checks on the live, possibly partial, grid.
 
-Each checker returns one of:
-  'SAT'      - satisfied given current info (and, for full grids, definitively true)
-  'VIOLATED' - definitely broken no matter what
-  'PENDING'  - can't be determined yet (named cell not placed, or graph not complete enough)
-plus a human-readable message.
+Hard rules are enforced at placement time (see pipes_rules), so a grid built
+through PuzzleState.place can't break them. These checks report what's
+still pending, what's running out of room, and how the soft preferences are
+going.
+
+Each checker returns (status, message), where status is one of:
+  'SAT'      - satisfied
+  'VIOLATED' - definitely can't be satisfied any more
+  'PENDING'  - not decided yet
+  'NOTE'     - a soft preference; informational only
 """
-from collections import deque
-from pipes_core import OPPOSITE, CW, ENTRIES, cell_str, neighbor, NROWS, DIRS
+from pipes_core import (
+    cell_str, neighbor, all_cells, allowed_dirs, orientations_for_type,
+    PIECES, name_position_ok,
+)
+import pipes_rules as rules
 
 
-def _entry_positions():
-    return list(ENTRIES)
+def frontier(state, reachable, active):
+    """Empty cells which some reachable cell has a connection pointing at."""
+    out = set()
+    for p in reachable:
+        for d in rules.effective_dirs(state.grid, p, active):
+            nb = neighbor(p, d)
+            if nb is not None and nb not in state.grid:
+                out.add(nb)
+    return out
 
 
-def _can_still_gain_edge(pos, grid):
-    """True if this filled cell has a declared direction pointing at a still-unfilled
-    neighbor (i.e. it could still pick up a matched edge later)."""
-    cell = grid[pos]
-    for d in cell['dirs']:
-        nb = neighbor(pos, d)
-        if nb is not None and nb not in grid:
-            return True
-    return False
+def check_progress(state):
+    reachable, active = state.reach()
+    remaining = state.remaining_cells()
+    if not remaining:
+        unreached = [p for p in state.grid if p not in reachable]
+        if unreached:
+            return 'VIOLATED', ("Grid full, but not walkable from an entry: "
+                                + ", ".join(cell_str(p) for p in unreached) + ".")
+        return 'SAT', "Grid full, and every cell is walkable from an entry."
+    if not frontier(state, reachable, active):
+        return 'VIOLATED', (f"{len(remaining)} cell(s) left, but no reachable cell has a connection "
+                            f"pointing at an empty one, so nothing more can be placed.")
+    return 'PENDING', f"{len(state.grid)}/45 cells filled."
 
 
-def check_connectivity(state, full=False):
-    """All filled cells must lie in a component containing an entry.
-    On a full grid this must hold for ALL 45 cells."""
-    comps = state.components()
-    entries = set(_entry_positions())
-    bad = []
-    stuck = []
-    n_with_entry = 0
-    for comp in comps:
-        if comp & entries:
-            n_with_entry += 1
-        else:
-            bad.extend(comp)
-            if not full:
-                for p in comp:
-                    if not _can_still_gain_edge(p, state.grid):
-                        stuck.append(p)
-    msgs = []
-    status = 'SAT'
-    if bad and full:
-        status = 'VIOLATED'
-        msgs.append(f"{len(bad)} filled cell(s) are in a component with no entry: "
-                     + ", ".join(cell_str(p) for p in sorted(bad)[:12])
-                     + (" ..." if len(bad) > 12 else ""))
-    elif bad and not full:
-        if stuck:
-            status = 'VIOLATED'
-            msgs.append(f"{len(stuck)} cell(s) are orphaned AND can never gain another "
-                        f"matched edge (all neighbors decided): "
-                        + ", ".join(cell_str(p) for p in sorted(stuck)[:12]))
-        else:
-            status = 'PENDING'
-            msgs.append(f"{len(bad)} currently-filled cell(s) not yet connected to an entry, "
-                        f"but each still has an open (unfilled) neighbor so this may resolve later: "
-                        + ", ".join(cell_str(p) for p in sorted(bad)[:12])
-                        + (" ..." if len(bad) > 12 else ""))
-    if full:
-        unfilled = state.remaining_cells()
-        if unfilled:
-            status = 'PENDING'
-            msgs.append(f"{len(unfilled)} cells still unfilled.")
-        elif n_with_entry > 2:
-            status = 'VIOLATED'
-            msgs.append("More than 2 components contain entries (shouldn't be possible).")
-        else:
-            msgs.append(f"Full grid: {n_with_entry} component(s) containing an entry; "
-                         f"{'single connected graph' if n_with_entry == 1 else 'two graphs'}.")
-    else:
-        if not bad:
-            msgs.append("No currently-filled cell is orphaned (from what's placed so far).")
-    return status, "; ".join(msgs)
+def check_budget(state):
+    b = rules.budget(state.grid)
+    msg = (f"stubs + 2 * loops = {b['stubs']} + 2 * {b['loops']} = {b['used']}; "
+           f"the finished grid can have at most {b['cap']}"
+           f" ({'entries joined' if b['joined'] else 'entries not joined yet'}"
+           f"{', mir activated' if b['mir_active'] else ''}).")
+    if b['used'] > b['cap']:
+        return 'VIOLATED', msg
+    return ('SAT' if not state.remaining_cells() else 'PENDING'), msg
 
 
-def check_rm8(state):
-    if 'rm8' not in state.piece_pos:
-        return 'PENDING', "rm8 not placed yet."
-    pos = state.piece_pos['rm8']
-    dirs = state.grid[pos]['dirs']
-    if len(dirs) != 2 or dirs in (frozenset('NS'), frozenset('EW')):
-        return 'VIOLATED', f"rm8 orientation {sorted(dirs)} is not a valid adjacent (L) pair."
-
-    # For each of rm8's two connections independently: does it lead, via a complete
-    # connection and then some path NOT passing back through rm8, to *some* entry?
-    # (Not necessarily the shortest path -- any path counts.)
-    dist_excluding_rm8 = state.bfs_from(_entry_positions(), blocked={pos})
-    reachable_via = {}
-    for d in dirs:
-        nb = neighbor(pos, d)
-        matched = (nb is not None and nb in state.grid and OPPOSITE[d] in state.grid[nb]['dirs'])
-        reachable_via[d] = bool(matched and nb in dist_excluding_rm8)
-
-    sides = [d for d, ok in reachable_via.items() if ok]
-
-    if len(sides) == 0:
-        if state.remaining_cells():
-            return 'PENDING', "Neither of rm8's connections leads to an entry yet (graph incomplete)."
-        return 'VIOLATED', f"rm8 at {cell_str(pos)} has no path to any entry through either connection."
-
-    if len(sides) == 2:
-        return 'SAT', (f"rm8 at {cell_str(pos)}: BOTH connections ({sorted(dirs)}) independently lead "
-                        f"to an entry, so there is more than one way to reach it -- the rotate-CW rule "
-                        f"is not binding in this case.")
-
-    entry_dir = sides[0]                  # the LOCAL DOOR (compass side) used on the one available path
-    other_dir = next(iter(dirs - {entry_dir}))
-    travel_dir = OPPOSITE[entry_dir]      # the direction of travel/heading when walking in through that door
-    required_other = CW[travel_dir]       # rotate the heading 90 deg clockwise
-    if other_dir == required_other:
-        return 'SAT', (f"rm8 at {cell_str(pos)}: only path in is via door {entry_dir} (heading {travel_dir}); "
-                        f"CW({travel_dir})={required_other} matches its other connection.")
-    else:
-        return 'VIOLATED', (f"rm8 at {cell_str(pos)}: only path in is via door {entry_dir} (heading "
-                             f"{travel_dir}); CW({travel_dir})={required_other}, but its other connection "
-                             f"is {other_dir}.")
+def room_for(state, short):
+    """Empty cells where `short` could still go, judging by position and
+    type alone."""
+    pdef = PIECES[short]
+    return [p for p in all_cells() if p not in state.grid and name_position_ok(short, p)
+            and orientations_for_type(pdef.type, allowed_dirs(p))]
 
 
-def _reachable_avoiding(state, target, avoid_names):
-    avoid_pos = {state.piece_pos[n] for n in avoid_names if n in state.piece_pos}
-    dist = state.bfs_from(_entry_positions(), blocked=avoid_pos)
-    return target in dist
-
-
-def check_gal(state):
-    if 'gal' not in state.piece_pos:
-        return 'PENDING', "gal not placed yet."
-    pos = state.piece_pos['gal']
-    if 'rm8' not in state.piece_pos:
-        # can't yet prove avoidance is even meaningful, but if gal is already
-        # reachable with nothing blocked, and rm8 isn't placed, it's provisionally fine.
-        dist = state.bfs_from(_entry_positions())
-        if pos in dist:
-            return 'PENDING', "gal currently reachable from an entry; rm8 not placed yet to fully confirm avoidance."
-        return 'PENDING', "gal not yet connected to an entry."
-    ok = _reachable_avoiding(state, pos, ['rm8'])
-    if ok:
-        return 'SAT', f"gal at {cell_str(pos)} is reachable from an entry without passing through rm8."
-    return 'PENDING' if state.remaining_cells() else 'VIOLATED', \
-        f"gal at {cell_str(pos)} is NOT currently reachable from an entry avoiding rm8."
-
-
-def check_gar(state):
-    if 'gar' not in state.piece_pos:
-        return 'PENDING', "gar not placed yet."
-    pos = state.piece_pos['gar']
-    d = next(iter(state.grid[pos]['dirs']))
-    if d in ('E', 'S'):
-        return 'SAT', f"gar at {cell_str(pos)} points {d} (ok)."
-    return 'VIOLATED', f"gar at {cell_str(pos)} points {d} (must be E/right or S/down)."
-
-
-def check_pol(state):
-    if 'pol' not in state.piece_pos:
-        return 'PENDING', "pol not placed yet."
-    pos = state.piece_pos['pol']
-    avoid = [n for n in ('lok', 'pmp', 'sau') if n in state.piece_pos]
-    ok = _reachable_avoiding(state, pos, avoid)
-    if ok:
-        extra = "" if len(avoid) == 3 else f" (only checked against {avoid}; others not placed yet)"
-        status = 'SAT' if len(avoid) == 3 else 'PENDING'
-        return status, f"pol at {cell_str(pos)} reachable avoiding {avoid}{extra}."
-    return 'PENDING' if state.remaining_cells() else 'VIOLATED', \
-        f"pol at {cell_str(pos)} NOT reachable from an entry avoiding {avoid}."
-
-
-def check_bal(state):
-    if 'bal' not in state.piece_pos:
-        return 'PENDING', "bal not placed yet."
-    pos = state.piece_pos['bal']
-    dirs = state.grid[pos]['dirs']
-
-    # Branch 1 (original rule): a complete connection directly to a D cell.
-    for d in dirs:
-        nb = neighbor(pos, d)
-        if nb is not None and nb in state.grid and OPPOSITE[d] in state.grid[nb]['dirs']:
-            if state.grid[nb]['type'] == 'D':
-                return 'SAT', f"bal at {cell_str(pos)} has a complete connection to a D cell at {cell_str(nb)}."
-
-    # Branch 2: BOTH of bal's connections independently reach some entry, via a
-    # path that doesn't double back through bal itself. (They're allowed to
-    # reach the same entry, or different ones, or share cells further out --
-    # the only thing disqualified is a "path" that has to pass back through
-    # bal to get anywhere, since blocking bal's own position cuts that off.)
-    dist_excl_bal = state.bfs_from(_entry_positions(), blocked={pos})
-    ok_dirs = []
-    for d in dirs:
-        nb = neighbor(pos, d)
-        matched = nb is not None and nb in state.grid and OPPOSITE[d] in state.grid[nb]['dirs']
-        if matched and nb in dist_excl_bal:
-            ok_dirs.append(d)
-
-    if len(ok_dirs) == len(dirs):
-        return 'SAT', (f"bal at {cell_str(pos)}: both connections {sorted(dirs)} independently reach "
-                        f"an entry without passing back through bal.")
-
-    if state.remaining_cells():
-        return 'PENDING', (f"bal at {cell_str(pos)} has no complete connection to a D cell yet, and "
-                            f"only {len(ok_dirs)}/{len(dirs)} of its connections independently reach "
-                            f"an entry so far.")
-    return 'VIOLATED', (f"bal at {cell_str(pos)} has no complete connection to a D cell, and only "
-                         f"{len(ok_dirs)}/{len(dirs)} of its connections independently reach an entry "
-                         f"(both branches of the requirement fail).")
+def _piece_check(short):
+    def check(state):
+        if short in state.piece_pos:
+            return 'SAT', f"{short} placed at {cell_str(state.piece_pos[short])}."
+        room = room_for(state, short)
+        missing = [p for p in rules.PREREQUISITES.get(short, ()) if p not in state.piece_pos]
+        bits = []
+        if missing:
+            bits.append(f"waiting for {', '.join(missing)}")
+        if not room:
+            return 'VIOLATED', f"{short}: no empty cell left where it's allowed."
+        if len(room) <= 3:
+            bits.append(f"only {len(room)} cell(s) left: {', '.join(cell_str(p) for p in room)}")
+        return 'PENDING', f"{short} not placed yet" + (f" ({'; '.join(bits)})" if bits else "") + "."
+    return check
 
 
 def check_mir(state):
     if 'mir' not in state.piece_pos:
-        return 'PENDING', "mir not placed yet."
+        return _piece_check('mir')(state)
     pos = state.piece_pos['mir']
-    # positional constraint already enforced at placement time; just confirm.
-    return 'SAT', f"mir at {cell_str(pos)} (position constraint enforced at placement)."
+    reachable, active = state.reach()
+    if pos in active:
+        opp, side = rules.mir_activation_sides(state.grid, pos, reachable)
+        return 'SAT', f"mir at {cell_str(pos)} is activated (accessed via {opp} and {side})."
+    if rules.mir_activation_possible(state.grid):
+        return 'SAT', f"mir at {cell_str(pos)} is not activated (it still could be)."
+    return 'SAT', f"mir at {cell_str(pos)} is not activated (and now can't be)."
 
 
-def check_boi(state):
-    if 'boi' not in state.piece_pos:
-        return 'PENDING', "boi not placed yet."
-    pos = state.piece_pos['boi']
-    dirs = frozenset(state.grid[pos]['dirs'])
-    forbidden_map = {
-        frozenset('WES'): 'W',
-        frozenset('WNS'): 'N',
-        frozenset('WNE'): 'E',
-        frozenset('NES'): 'S',
-    }
-    forbidden = forbidden_map.get(dirs)
-    if forbidden is None:
-        return 'VIOLATED', f"boi has non-T direction set {sorted(dirs)}."
-    allowed_two = dirs - {forbidden}
-    # is boi reachable from an entry via a path whose LAST edge is one of allowed_two?
-    dist_all = state.bfs_from(_entry_positions())
-    if pos not in dist_all:
-        return 'PENDING' if state.remaining_cells() else 'VIOLATED', \
-            f"boi at {cell_str(pos)} not yet connected to an entry."
-    ok = False
-    for d in allowed_two:
-        nb = neighbor(pos, d)
-        if nb is not None and nb in state.grid and OPPOSITE[d] in state.grid[nb]['dirs']:
-            if nb in dist_all:
-                ok = True
-    if ok:
-        return 'SAT', f"boi at {cell_str(pos)}: reachable via an allowed direction ({sorted(allowed_two)})."
-    return 'PENDING' if state.remaining_cells() else 'VIOLATED', \
-        f"boi at {cell_str(pos)}: only reachable (if at all) via forbidden direction {forbidden}."
+# ---- soft preferences ----------------------------------------------------------
+
+def _placement_number(state, short):
+    pos = state.piece_pos.get(short)
+    if pos is None or pos not in state.order:
+        return None
+    return state.order.index(pos) + 1
+
+
+def _early_note(short):
+    def check(state):
+        n = _placement_number(state, short)
+        if n is None:
+            return 'NOTE', f"{short} not placed yet (best placed as early as possible)."
+        return 'NOTE', f"{short} was placement #{n} (earlier is better)."
+    return check
+
+
+def note_mir_late(state):
+    n = _placement_number(state, 'mir')
+    if n is None:
+        return 'NOTE', "mir not placed yet (best placed as late as possible)."
+    return 'NOTE', f"mir was placement #{n} (later is better)."
+
+
+def note_bal(state):
+    pos = state.piece_pos.get('bal')
+    if pos is None:
+        return 'NOTE', "bal not placed yet."
+    return 'NOTE', (f"bal at {cell_str(pos)} has been entered {state.player['bal_entries']} "
+                    f"time(s) so far (fewer and later is better).")
+
+
+def note_frz(state):
+    if 'frz' not in state.piece_pos:
+        return 'NOTE', "frz not placed yet (best near sau, or else placed late)."
+    if 'sau' not in state.piece_pos:
+        return 'NOTE', f"frz at {cell_str(state.piece_pos['frz'])}; sau not placed yet."
+    d = state.bfs_from([state.piece_pos['sau']]).get(state.piece_pos['frz'])
+    return 'NOTE', (f"frz is {d if d is not None else 'not connected,'} step(s) from sau "
+                    f"(shorter is better).")
 
 
 ALL_CHECKS = [
-    ('connectivity', check_connectivity),
-    ('rm8', check_rm8),
-    ('gal', check_gal),
-    ('gar', check_gar),
-    ('pol', check_pol),
-    ('bal', check_bal),
+    ('progress', check_progress),
+    ('budget', check_budget),
+    ('rm8', _piece_check('rm8')),
+    ('gal', _piece_check('gal')),
+    ('gar', _piece_check('gar')),
+    ('pol', _piece_check('pol')),
+    ('lok', _piece_check('lok')),
+    ('pmp', _piece_check('pmp')),
+    ('sau', _piece_check('sau')),
+    ('boi', _piece_check('boi')),
     ('mir', check_mir),
-    ('boi', check_boi),
+    ('obs early', _early_note('obs')),
+    ('lab early', _early_note('lab')),
+    ('mir late', note_mir_late),
+    ('bal', note_bal),
+    ('frz', note_frz),
 ]
 
 
-def run_all_checks(state, full=False, short_circuit=False):
+def run_all_checks(state, short_circuit=False):
     out = []
     for name, fn in ALL_CHECKS:
-        if name == 'connectivity':
-            status, msg = fn(state, full=full)
-        else:
-            status, msg = fn(state)
+        status, msg = fn(state)
         out.append((name, status, msg))
-        if short_circuit and status != 'SAT':
+        if short_circuit and status == 'VIOLATED':
             return out
     return out

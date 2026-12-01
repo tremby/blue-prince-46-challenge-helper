@@ -1,55 +1,55 @@
 import time
+from functools import lru_cache
 import random
 from collections import defaultdict
 from pipes_core import (
-    allowed_dirs, orientations_for_type, cell_type, all_cells, neighbor, OPPOSITE,
-    cell_str, PIECES, PieceRole, CONSTRAINED_PIECES, FREE_PIECES, ENTRIES as _ENTRY_POSITIONS,
+    allowed_dirs, orientations_for_type, cell_type, all_cells, neighbor, OPPOSITE, DIRS,
+    cell_str, PIECES, POOL_PIECES, ENTRIES as _ENTRY_POSITIONS,
     name_position_ok, legal_types_at, type_slack as _type_slack_full,
 )
-from pipes_state import PuzzleState
-from pipes_constraints import run_all_checks
+import pipes_rules as rules
+from pipes_rules import HARD_RULE_PIECES, is_placeholder as _is_placeholder
+import pipes_plan
 
 # --- static, board-shape-only precomputation ---------------------------------
-# Which CONSTRAINED pieces are even legal at each position, by type, doesn't
-# depend on search state at all (name_position_ok is a pure function of piece
-# + position). Precomputing it once turns the hot inner loop of domain_for()
-# from "scan all 13 constrained pieces, re-checking type and position every
-# time" into "look up an already-filtered short list, check piece_pos once."
+# Only pieces with a hard rule of their own (see rules.HARD_RULE_PIECES) are
+# tracked by identity during search. Every other pool piece is
+# interchangeable with the others of its type as far as hard rules go, so a
+# cell holding one is given a placeholder ('?D' etc.) instead, and real
+# identities are chosen once a solution is found (see pipes_plan), to suit
+# the soft preferences. Branching on *which* interchangeable piece goes
+# where would multiply the search space for nothing.
+#
+# Which identity pieces are legal at each position, in which orientations,
+# doesn't depend on search state, so it's precomputed:
+# _STATIC_CANDIDATES[pos][ctype] = ((short, orientations), ...)
 _STATIC_CANDIDATES = {
     pos: {
-        ctype: tuple(short for short, pdef in CONSTRAINED_PIECES.items()
-                     if pdef.type == ctype and name_position_ok(short, pos))
+        ctype: tuple(
+            (short, tuple(o for o in orientations_for_type(ctype, allowed_dirs(pos))
+                          if rules.orientation_ok(short, o)))
+            for short in sorted(HARD_RULE_PIECES)
+            if short != 'mir' and PIECES[short].type == ctype and name_position_ok(short, pos)
+        )
         for ctype in ('X', 'T', 'I', 'L', 'D')
     }
     for pos in all_cells()
 }
+_MIR_ORIENTATIONS = {
+    pos: (orientations_for_type('D', allowed_dirs(pos)) if name_position_ok('mir', pos) else ())
+    for pos in all_cells()
+}
 
-# During search, a cell not yet given a real identity for a FREE-role piece is
-# assigned this kind of placeholder instead of a real short id. Free pieces
-# are interchangeable (nothing checks their identity), so branching search on
-# *which* specific free piece goes where would multiply the search space for
-# no reason -- we only track "a free piece of this type is here" until a full
-# solution is found, then backfill real ids in one cheap pass at the end.
 FREE_PLACEHOLDER_PREFIX = '?'  # e.g. '?D' -- can't collide with a real 3-letter short code
-
-
-def _is_placeholder(piece):
-    return piece.startswith(FREE_PLACEHOLDER_PREFIX)
-
-
-def make_view(grid, piece_pos):
-    v = PuzzleState.__new__(PuzzleState)
-    v.grid = grid
-    v.piece_pos = piece_pos
-    v.history = []
-    return v
 
 
 def domain_for(pos, grid, piece_pos, free_remaining):
     """Candidate (dirs, piece_choice) pairs for `pos`. piece_choice is either a
-    real short id (for a not-yet-placed CONSTRAINED piece whose position rule
-    is satisfied here) or a '?<type>' placeholder (standing in for "some free
-    piece of this type", if any remain)."""
+    real short id (for a not-yet-placed hard-rule piece whose position and
+    orientation rules are satisfied here) or a '?<type>' placeholder
+    (standing in for "some interchangeable piece of this type", if any
+    remain). mir is only offered as a plain D here: see _mir_x_searches for
+    mir activated as an X."""
     allowed = allowed_dirs(pos)
     candidates_by_type = _STATIC_CANDIDATES[pos]
     out = []
@@ -61,15 +61,138 @@ def domain_for(pos, grid, piece_pos, free_remaining):
             placeholder = FREE_PLACEHOLDER_PREFIX + ctype
             for ori in orientations:
                 out.append((ori, placeholder))
-        for short in candidates_by_type[ctype]:
+        for short, oris in candidates_by_type[ctype]:
             if short in piece_pos:
                 continue
-            for ori in orientations:
+            for ori in oris:
                 out.append((ori, short))
+    if 'mir' not in piece_pos:
+        for ori in _MIR_ORIENTATIONS[pos]:
+            out.append((ori, 'mir'))
     return out
 
 
 _ENTRY_SET = frozenset(_ENTRY_POSITIONS)
+
+
+def _bfs(grid, sources):
+    """Cells reachable from `sources` over complete connections, using the
+    search grid's own 'dirs' (so a mir searched as an X counts as one)."""
+    seen = set(s for s in sources if s in grid)
+    stack = list(seen)
+    while stack:
+        cur = stack.pop()
+        for d in grid[cur]['dirs']:
+            nb = neighbor(cur, d)
+            if nb is not None and nb in grid and nb not in seen and OPPOSITE[d] in grid[nb]['dirs']:
+                seen.add(nb)
+                stack.append(nb)
+    return seen
+
+
+def _reachable_avoiding(grid, target, avoid):
+    """True if `target` can be walked to from an entry without entering
+    any position in `avoid`."""
+    seen = set(e for e in _ENTRY_POSITIONS if e in grid and e not in avoid)
+    stack = list(seen)
+    while stack:
+        cur = stack.pop()
+        if cur == target:
+            return True
+        for d in grid[cur]['dirs']:
+            nb = neighbor(cur, d)
+            if (nb is not None and nb in grid and nb not in seen and nb not in avoid
+                    and OPPOSITE[d] in grid[nb]['dirs']):
+                seen.add(nb)
+                stack.append(nb)
+    return False
+
+
+def _live_avoiding(grid, start, avoid):
+    """True if the filled cell `start` could still end up reachable from an
+    entry without entering `avoid`: its region (over complete connections,
+    not entering `avoid`) already holds an entry, or still has a connection
+    pointing at an empty cell, through which it could connect later."""
+    seen = {start}
+    stack = [start]
+    while stack:
+        cur = stack.pop()
+        if cur in _ENTRY_SET:
+            return True
+        for d in grid[cur]['dirs']:
+            nb = neighbor(cur, d)
+            if nb is None or nb == avoid:
+                continue
+            if nb not in grid:
+                return True
+            if nb not in seen and OPPOSITE[d] in grid[nb]['dirs']:
+                seen.add(nb)
+                stack.append(nb)
+    return False
+
+
+def _side_can_be_source(grid, pos, side):
+    """Could the neighbour of `pos` on `side` still end up being the cell
+    `pos` is placed from?"""
+    nb = neighbor(pos, side)
+    if nb is None:
+        return False
+    if nb not in grid:
+        return True
+    return OPPOSITE[side] in grid[nb]['dirs'] and _live_avoiding(grid, nb, pos)
+
+
+def order_hopeless(grid, piece_pos):
+    """Order rules which are already certain to fail, whatever is placed
+    later: rm8 or boi with no side left that it could be placed from, or gal
+    (pol) with no way left to be reached except through rm8 (lok, pmp, sau)."""
+    pos = piece_pos.get('rm8')
+    if pos is not None:
+        dirs = grid[pos]['dirs']
+        if not any(_side_can_be_source(grid, pos, d) for d in dirs
+                   if rules.source_side_ok('rm8', dirs, d)):
+            return True
+        gal = piece_pos.get('gal')
+        if gal is not None and not _live_avoiding(grid, gal, pos):
+            return True
+    pos = piece_pos.get('boi')
+    if pos is not None:
+        dirs = grid[pos]['dirs']
+        if not any(_side_can_be_source(grid, pos, d) for d in dirs
+                   if rules.source_side_ok('boi', dirs, d)):
+            return True
+    pol = piece_pos.get('pol')
+    if pol is not None:
+        for other in ('lok', 'pmp', 'sau'):
+            if other in piece_pos and not _live_avoiding(grid, pol, piece_pos[other]):
+                return True
+    return False
+
+
+def tree_order_ok(pos, dirs, piece, grid, piece_pos, tree):
+    """Order rules which can be judged as soon as `piece` is placed at `pos`
+    (already in `grid`), when the entries are already joined into one graph
+    `tree` (as it was before this placement) and no loop can ever form
+    (mir not searched as an X). Then the finished grid is a tree, every
+    cell's parent is its neighbour towards the entries, and paths never
+    change. So:
+      - rm8 and boi must suit being placed from the one side they join the
+        tree through;
+      - gal must not be reachable only through rm8, nor pol only through
+        lok, pmp, or sau."""
+    if piece in ('rm8', 'boi'):
+        sides = [d for d in dirs
+                 if (nb := neighbor(pos, d)) in tree and OPPOSITE[d] in grid[nb]['dirs']]
+        if len(sides) == 1 and not rules.source_side_ok(piece, dirs, sides[0]):
+            return False
+    if piece == 'gal' and 'rm8' in piece_pos:
+        if not _reachable_avoiding(grid, pos, {piece_pos['rm8']}):
+            return False
+    if piece == 'pol':
+        for other in ('lok', 'pmp', 'sau'):
+            if other in piece_pos and not _reachable_avoiding(grid, pos, {piece_pos[other]}):
+                return False
+    return True
 
 
 def compute_frontier(grid, remaining_set):
@@ -81,8 +204,7 @@ def compute_frontier(grid, remaining_set):
     rather than filling arbitrary far-flung cells first -- means every single
     placement's effect on the real global constraint is immediately
     testable. Returns (entry_reach, frontier)."""
-    view = make_view(grid, {})  # piece_pos isn't used by bfs_from/adjacency
-    entry_reach = set(view.bfs_from(_ENTRY_POSITIONS).keys())
+    entry_reach = _bfs(grid, _ENTRY_POSITIONS)
     frontier = set()
     for p in entry_reach:
         for d in grid[p]['dirs']:
@@ -133,28 +255,15 @@ def local_component(pos, grid):
     return seen
 
 
-# --- global stub/loop budget --------------------------------------------------
-# The pool's total declared connections across all 45 cells (including the 3
-# fixed ones) is fixed at 89 (1*4 [X] + 11*3 [T, 8 pool + 3 fixed] + 7*2 [I]
-# + 12*2 [L] + 14*1 [D]). Each complete connection consumes 2 of these
-# declared "ends", so at most floor(89/2) = 44 complete connections can ever
-# exist -- at least 1 declared direction is always left unmatched (a "stub").
-# A connected spanning structure over 45 nodes needs >= 44 edges as one graph
-# or >= 43 as two (V - k, for k = 1 or 2 entry-rooted components -- k can't
-# exceed 2, since a 3rd component would have no entry). Combined with the 44
-# edge cap: one graph -> exactly 44 edges, 0 loops, exactly 1 stub; two
-# graphs -> either 43 edges (0 loops, 3 stubs) or 44 edges (1 loop in one of
-# the two, 1 stub). So across the WHOLE board, total loops <= 1 and total
-# stubs is always exactly 1 or 3 -- never 0, 2, or >= 4.
-#
-# Both counts are monotonic during search: a stub or loop, once confirmed
-# (both cells of a physical pair are placed, or an edge closes a cycle), can
-# never become "unconfirmed" by later placements (orientations never change
-# once set). So the moment either running count exceeds its cap, the branch
-# is provably dead, without waiting for the final leaf-level connectivity
-# check to discover the same thing much later.
-MAX_STUBS = 3
-MAX_LOOPS = 1
+# --- global connection budget ---------------------------------------------------
+# See the derivation above rules.connection_cap: in the finished grid,
+# stubs + 2 * loops is exactly 2k - 1 (k = 1 or 2 graphs), or 2k + 2 with mir
+# activated as an X. Both stubs and loops only ever grow as cells are added
+# (orientations never change once set, and a mir searched as an X counts as
+# one from the moment it's placed), so as soon as the running value exceeds
+# the cap the branch is dead. Once the two entries are joined, k = 1 and the
+# cap drops to 1 (without mir as an X): the finished grid must be a tree with
+# exactly one stub.
 
 
 def count_stubs_and_loops(grid):
@@ -257,6 +366,65 @@ def any_dead_component_nearby(pos, grid):
     return False
 
 
+def cell_profile(c, grid, ent_comp, fou_comp):
+    """How the filled neighbours of the empty cell `c` constrain it, as
+    (from_ent, from_fou, from_other, refuse): directions of neighbours in
+    ent's graph, in fou's graph, or elsewhere which have a connection pointing
+    at `c`, and of neighbours which don't. Once the entries are joined, every
+    entry-graph neighbour counts as from_ent."""
+    from_ent, from_fou, from_other, refuse = [], [], [], []
+    for d in DIRS:
+        nb = neighbor(c, d)
+        if nb is None or nb not in grid:
+            continue
+        if OPPOSITE[d] in grid[nb]['dirs']:
+            if nb in ent_comp:
+                from_ent.append(d)
+            elif nb in fou_comp:
+                from_fou.append(d)
+            else:
+                from_other.append(d)
+        else:
+            refuse.append(d)
+    return frozenset(from_ent), frozenset(from_fou), frozenset(from_other), frozenset(refuse)
+
+
+def candidate_cost(o, profile):
+    """A lower bound on what giving the empty cell connections `o` adds to
+    stubs + 2 * loops: a stub per mismatch with a filled neighbour, and a
+    loop per extra connection accepted from the same entry's graph."""
+    from_ent, from_fou, from_other, refuse = profile
+    cost = (len(from_ent - o) + len(from_fou - o) + len(from_other - o) + len(o & refuse))
+    cost += 2 * (max(0, len(o & from_ent) - 1) + max(0, len(o & from_fou) - 1))
+    return cost
+
+
+@lru_cache(maxsize=None)
+def min_cell_cost(pos, profile, types):
+    """The least candidate_cost of any orientation of any of `types` at
+    `pos`; a large number if none fits here at all."""
+    best = 99
+    allowed = allowed_dirs(pos)
+    for t in types:
+        for o in orientations_for_type(t, allowed):
+            cost = candidate_cost(o, profile)
+            if cost < best:
+                best = cost
+    return best
+
+
+def future_cost_bound(grid, remaining, ent_comp, fou_comp, types):
+    """A lower bound on how much filling the remaining cells must add to
+    stubs + 2 * loops. Each empty cell's cost is counted only against its
+    filled neighbours, so no pair is counted twice and the costs add up."""
+    total = 0
+    for c in remaining:
+        profile = cell_profile(c, grid, ent_comp, fou_comp)
+        if any(profile):
+            total += min_cell_cost(c, profile, types)
+    return total
+
+
 def value_order_key(cand, pos, grid, entry_reach):
     """Prefer orientations that already form matched edges with filled neighbors,
     weighting edges toward entry-connected cells even higher. Pure search heuristic,
@@ -271,33 +439,25 @@ def value_order_key(cand, pos, grid, entry_reach):
 
 
 class VerifyResult:
-    def __init__(self, result, assignment=None, nodes=0, elapsed=0.0, note=""):
+    def __init__(self, result, assignment=None, nodes=0, elapsed=0.0, note="", plan=None):
         self.result = result  # 'SAT', 'UNSAT', 'UNKNOWN'
-        self.assignment = assignment
+        self.assignment = assignment  # the solved layout; may still hold placeholders
         self.nodes = nodes
         self.elapsed = elapsed
         self.note = note
+        self.plan = plan  # a pipes_plan.Plan, filled in by verify()/verify_parallel()
 
 
-def _backfill_free_pieces(grid, piece_pos):
-    """Replace '?<type>' placeholders in a completed grid with real, distinct
-    FREE-role piece ids of the matching type. Any assignment is valid -- free
-    pieces carry no constraint -- so this is just bookkeeping, not a search."""
-    available = defaultdict(list)
-    for short, pdef in FREE_PIECES.items():
-        if short not in piece_pos:
-            available[pdef.type].append(short)
-    final_grid = dict(grid)
-    final_piece_pos = dict(piece_pos)
-    for pos, entry in list(final_grid.items()):
-        if _is_placeholder(entry['piece']):
-            ctype = entry['type']
-            real_id = available[ctype].pop()
-            new_entry = dict(entry)
-            new_entry['piece'] = real_id
-            final_grid[pos] = new_entry
-            final_piece_pos[real_id] = pos
-    return final_grid, final_piece_pos
+def leaf_layout(grid):
+    """The real layout for a complete search grid: a mir searched as an X
+    goes back to its own single connection."""
+    layout = {}
+    for pos, c in grid.items():
+        if 'base' in c:
+            c = dict(c, dirs=c['base'])
+            del c['base']
+        layout[pos] = c
+    return layout
 
 
 def _derive_frontier(entry_reach, grid, remaining_set):
@@ -315,7 +475,7 @@ def _derive_frontier(entry_reach, grid, remaining_set):
     return frontier
 
 
-def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_budget):
+def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_budget, mir_x=False):
     """The core backtracking engine, as a standalone top-level function (rather
     than a closure) so it's picklable and usable by both the single-process
     `verify()` and the multi-process `verify_parallel()` below."""
@@ -330,18 +490,25 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
     # O(size of the newly connected chunk) update on every placement, which
     # is what makes frontier-first search (see _derive_frontier) affordable
     # rather than trading one bottleneck for a worse one.
-    entry_reach = set(make_view(grid, {}).bfs_from(_ENTRY_POSITIONS).keys())
+    entry_reach = _bfs(grid, _ENTRY_POSITIONS)
+    # The same, split by entry. Once the entries are joined, both hold the
+    # whole joined graph.
+    ent_comp = _bfs(grid, [rules.ENT])
+    fou_comp = _bfs(grid, [rules.FOU])
+    if rules.FOU in ent_comp:
+        fou_comp = ent_comp = ent_comp | fou_comp
 
     # Initialize the global stub/loop counters from whatever's already in
     # `grid` (could be just the 3 fixed cells, a partially-filled board from
     # the REPL, or -- in the parallel path -- one pre-applied root move).
     # This is a one-time O(|grid|) scan, not repeated per node.
     _, stubs0, loops0 = count_stubs_and_loops(grid)
-    if stubs0 > MAX_STUBS or loops0 > MAX_LOOPS:
+    joined = [rules.FOU in ent_comp]
+    if stubs0 + 2 * loops0 > rules.connection_cap(joined[0], mir_x):
         return VerifyResult('UNSAT', nodes=0, elapsed=0.0,
-                             note=f"The grid as given already has {stubs0} stub(s) (max {MAX_STUBS}) "
-                                  f"and {loops0} loop(s) (max {MAX_LOOPS}) -- provably unsolvable "
-                                  f"from the global connection-count budget, no search needed.")
+                             note=f"The grid as given already has {stubs0} stub(s) and {loops0} "
+                                  f"loop(s), more than the global connection budget allows -- "
+                                  f"provably unsolvable, no search needed.")
     stub_count = [stubs0]
     loop_count = [loops0]
 
@@ -368,14 +535,29 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
     def deadline_hit():
         return nodes[0] >= node_budget or (time.time() - start) > time_budget
 
-    def pick_variable(candidates):
-        # MRV over the FRONTIER only (see _derive_frontier): fewest domain
-        # options; tie-break: adjacent to more filled cells first.
+    def types_left():
+        return frozenset(t for t, n in unplaced_by_type.items() if n > 0)
+
+    def pick_variable(candidates, remaining):
+        """MRV over the frontier (see _derive_frontier), counting only the
+        candidates which fit the connection budget: a candidate costing
+        more than its cell's minimum by more than the budget's slack can't
+        lead to a solution. Tie-break: adjacent to more filled cells.
+        Returns (pos, domain), or (None, None) if the budget is already
+        blown."""
+        types = types_left()
+        slack = (rules.connection_cap(joined[0], mir_x) - stub_count[0] - 2 * loop_count[0]
+                 - future_cost_bound(grid, remaining, ent_comp, fou_comp, types))
+        if slack < 0:
+            return None, None
         best = None
         best_key = None
         best_dom = None
         for pos in candidates:
-            dom = domain_for(pos, grid, piece_pos, free_remaining)
+            profile = cell_profile(pos, grid, ent_comp, fou_comp)
+            limit = min_cell_cost(pos, profile, types) + slack
+            dom = [c for c in domain_for(pos, grid, piece_pos, free_remaining)
+                   if candidate_cost(c[0], profile) <= limit]
             if len(dom) == 0:
                 return pos, dom  # immediate failure signal
             n_filled_neighbors = sum(
@@ -390,14 +572,14 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
         return best, best_dom
 
     def recurse(remaining):
+        nonlocal ent_comp, fou_comp
         if deadline_hit():
             exhausted[0] = False
             return None
         if not remaining:
-            view = make_view(grid, piece_pos)
-            checks = run_all_checks(view, full=True, short_circuit=True)
-            if all(status == 'SAT' for _, status, _ in checks):
-                return dict(grid), dict(piece_pos)
+            layout = leaf_layout(grid)
+            if rules.find_order(layout).ok:
+                return layout, dict(piece_pos)
             return None
 
         remaining_set = set(remaining)
@@ -410,7 +592,7 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
             # entry -- this is a proof, not a heuristic guess.
             return None
 
-        pos, dom = pick_variable(frontier)
+        pos, dom = pick_variable(frontier, remaining)
         nodes[0] += 1
         if not dom:
             return None  # dead end: no legal piece fits here
@@ -454,6 +636,18 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
                 entry_reach.update(newly_added)
             else:
                 newly_added = frozenset()
+            was_joined = joined[0]
+            saved_comps = (ent_comp, fou_comp)
+            if comp & ent_comp or comp & fou_comp:
+                if rules.ENT in comp and rules.FOU in comp:
+                    joined[0] = True
+                    ent_comp = fou_comp = ent_comp | fou_comp | comp
+                elif comp & ent_comp:
+                    ent_comp = ent_comp | comp
+                    if joined[0]:
+                        fou_comp = ent_comp
+                else:
+                    fou_comp = fou_comp | comp
 
             # Dead-component check, reusing `comp` (already computed above for
             # entry_reach tracking) instead of recomputing it a second time --
@@ -463,14 +657,19 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
             # `comp` need a fresh component lookup (a neighbor already in
             # `comp` is, by definition, already covered by the check above).
             ok_local = not component_is_dead(comp, grid)
-            if ok_local and (stub_count[0] > MAX_STUBS or loop_count[0] > MAX_LOOPS):
-                # Global connection-count budget blown: the pool only has
-                # enough declared connections for <= MAX_STUBS stubs and
-                # <= MAX_LOOPS loop across the WHOLE finished board (see the
-                # module-level comment above MAX_STUBS). Both counts are
-                # monotonic, so once either is exceeded here, no amount of
-                # further placement can bring it back down -- dead branch.
+            if ok_local and was_joined and not mir_x and not _is_placeholder(piece_choice):
+                ok_local = tree_order_ok(pos, dirs, piece_choice, grid, piece_pos, saved_comps[0])
+            if ok_local and order_hopeless(grid, piece_pos):
                 ok_local = False
+            if ok_local:
+                # Global connection budget (see the comment above
+                # count_stubs_and_loops): what's already confirmed, plus the
+                # least the cells bordering the filled ones must still add.
+                cap = rules.connection_cap(joined[0], mir_x)
+                used = stub_count[0] + 2 * loop_count[0]
+                if used > cap or used + future_cost_bound(
+                        grid, rest, ent_comp, fou_comp, types_left()) > cap:
+                    ok_local = False
             if ok_local and any(legal_cells[_t] < unplaced_by_type[_t] for _t in legal_cells):
                 # Type-count budget blown: some structural type now has more
                 # not-yet-placed pool pieces than legal empty cells left to
@@ -513,6 +712,8 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
                     return res
 
             # undo
+            joined[0] = was_joined
+            ent_comp, fou_comp = saved_comps
             entry_reach.difference_update(newly_added)
             stub_count[0] -= stub_delta
             loop_count[0] -= loop_delta
@@ -533,8 +734,7 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
     result = recurse(unfilled)
     elapsed = time.time() - start
     if result is not None:
-        final_grid, final_piece_pos = _backfill_free_pieces(*result)
-        return VerifyResult('SAT', assignment=final_grid, nodes=nodes[0], elapsed=elapsed)
+        return VerifyResult('SAT', assignment=result[0], nodes=nodes[0], elapsed=elapsed)
     if exhausted[0]:
         return VerifyResult('UNSAT', nodes=nodes[0], elapsed=elapsed,
                              note="Search space fully explored within budget: provably no completion exists.")
@@ -544,21 +744,101 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
 
 
 def _initial_search_inputs(state):
-    grid = dict(state.grid)
+    grid = {p: dict(c) for p, c in state.grid.items()}
     piece_pos = dict(state.piece_pos)
     unfilled = [p for p in all_cells() if p not in grid]
     free_remaining = {t: 0 for t in ('X', 'T', 'I', 'L', 'D')}
-    for short, pdef in FREE_PIECES.items():
-        if short not in piece_pos:
+    for short, pdef in POOL_PIECES.items():
+        if short not in piece_pos and short not in HARD_RULE_PIECES:
             free_remaining[pdef.type] += 1
     return grid, piece_pos, free_remaining, unfilled
 
 
+def _as_mir_x(grid, pos, base):
+    """A copy of `grid` with mir at `pos` (one connection, `base`) searched
+    as an activated X."""
+    grid = dict(grid)
+    grid[pos] = {'dirs': frozenset(DIRS), 'base': base, 'type': 'D', 'piece': 'mir',
+                 'fixed': False}
+    return grid
+
+
+def _mir_x_searches(grid, piece_pos, free_remaining, unfilled):
+    """Search inputs for every way mir could end up activated as an X:
+    with mir already placed, just that one (if activation is still
+    possible); otherwise one per position and orientation it could take."""
+    out = []
+    if 'mir' in piece_pos:
+        pos = piece_pos['mir']
+        if rules.mir_activation_possible(grid):
+            out.append((_as_mir_x(grid, pos, grid[pos]['dirs']), piece_pos, free_remaining, unfilled))
+        return out
+    for pos in unfilled:
+        for base in _MIR_ORIENTATIONS[pos]:
+            g = dict(grid)
+            g[pos] = {'dirs': base, 'type': 'D', 'piece': 'mir', 'fixed': False}
+            if not rules.mir_activation_possible(g):
+                continue
+            pp = dict(piece_pos, mir=pos)
+            out.append((_as_mir_x(grid, pos, base), pp, free_remaining,
+                        [p for p in unfilled if p != pos]))
+    return out
+
+
+def _run(inputs, node_budget, time_budget, workers, mir_x):
+    if workers > 1:
+        return _search_parallel(*inputs, node_budget, time_budget, workers, mir_x)
+    return _search_from(*inputs, node_budget, time_budget, mir_x)
+
+
+def _verify(state, node_budget, time_budget, workers):
+    inputs = _initial_search_inputs(state)
+    grid = inputs[0]
+    _, active = rules.reach(state.grid)
+    if active:
+        # mir is already activated, so only searching it as an X makes sense.
+        res = VerifyResult('UNSAT', nodes=0, elapsed=0.0)
+    else:
+        res = _run(inputs, node_budget, time_budget, workers, False)
+    if res.result == 'UNSAT':
+        # Nothing works with mir as a plain D: try it activated as an X.
+        searches = _mir_x_searches(*inputs)
+        nodes, elapsed = res.nodes, res.elapsed
+        outcome = 'UNSAT'
+        for sub in searches:
+            share_time = max(0.5, (time_budget - elapsed) / max(1, len(searches)))
+            share_nodes = max(1, node_budget // max(1, len(searches)))
+            r = _run(sub, share_nodes, share_time, workers, True)
+            nodes += r.nodes
+            elapsed += r.elapsed
+            if r.result == 'SAT':
+                res = r
+                outcome = 'SAT'
+                break
+            if r.result == 'UNKNOWN':
+                outcome = 'UNKNOWN'
+        if outcome != 'SAT':
+            first = ("mir is already activated" if active else "No solution with mir as a plain D")
+            note = (f"{first}; no solution with it activated as an X either."
+                    if outcome == 'UNSAT' else
+                    f"{first}; the budget ran out before every way of using mir as an X "
+                    f"could be ruled out.")
+            return VerifyResult(outcome, nodes=nodes, elapsed=elapsed, note=note)
+        res.nodes, res.elapsed = nodes, elapsed
+    if res.result == 'SAT':
+        res.plan = pipes_plan.make_plan(state.grid, state.player, res.assignment)
+        if res.plan is None:
+            # Can't happen if find_order and the planner agree; be loud if they don't.
+            raise RuntimeError("Solver found a layout the planner can't order.")
+        res.assignment = res.plan.layout
+    return res
+
+
 def verify(state, node_budget=200000, time_budget=20.0, seed=0):
     """Try to complete `state`'s partial grid into a full valid solution, on a
-    single process. Returns a VerifyResult. Does not mutate `state`."""
-    grid, piece_pos, free_remaining, unfilled = _initial_search_inputs(state)
-    return _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_budget)
+    single process. Returns a VerifyResult, with a plan if SAT. Does not
+    mutate `state`."""
+    return _verify(state, node_budget, time_budget, 1)
 
 
 # --- optional multi-process parallelism --------------------------------------
@@ -605,8 +885,8 @@ def _pick_root_variable(grid, piece_pos, free_remaining, remaining):
 
 
 def _worker_search(args):
-    grid, piece_pos, free_remaining, remaining, node_budget, time_budget = args
-    return _search_from(grid, piece_pos, free_remaining, remaining, node_budget, time_budget)
+    grid, piece_pos, free_remaining, remaining, node_budget, time_budget, mir_x = args
+    return _search_from(grid, piece_pos, free_remaining, remaining, node_budget, time_budget, mir_x)
 
 
 def _aggregate_branch_results(results, n_branches, n_workers, elapsed):
@@ -646,38 +926,28 @@ def verify_parallel(state, node_budget=200000, time_budget=20.0, workers=4):
     if there are more root candidates than workers, the per-branch share of
     the budget is divided by the number of sequential rounds needed, so the
     overall wall-clock time stays close to time_budget regardless of how many
-    candidates the root cell happens to have -- rather than silently becoming
-    ceil(candidates / workers) times longer.
+    candidates the root cell happens to have.
 
     Caveat: if one worker reports SAT, this returns immediately without
     waiting for the others -- but already-running worker *processes* aren't
     forcibly killed (Python's multiprocessing can only cancel futures that
     haven't started yet), so they may keep running in the background for up
-    to their own per-branch time share before exiting on their own. This is a
-    real limitation of process-based cancellation, not a correctness issue.
+    to their own per-branch time share before exiting on their own.
 
     Caveat on UNSAT: this only returns UNSAT if EVERY root branch reports
-    UNSAT within its own share of the budget. If some branches are dividing
-    an already-small budget across many rounds (many root candidates, few
-    workers), each branch gets less time than a single-process run would --
-    so UNKNOWN becomes more likely than with verify() at the same total
-    time_budget. Parallelism buys wall-clock speed at the cost of a smaller
-    budget per branch when candidates outnumber workers; it's most valuable
-    when the root cell has roughly `workers` candidates or fewer.
+    UNSAT within its own share of the budget, so UNKNOWN is more likely than
+    with verify() at the same total time_budget when root candidates
+    outnumber workers.
     """
-    grid, piece_pos, free_remaining, unfilled = _initial_search_inputs(state)
+    return _verify(state, node_budget, time_budget, workers)
 
-    _, stubs0, loops0 = count_stubs_and_loops(grid)
-    if stubs0 > MAX_STUBS or loops0 > MAX_LOOPS:
-        return VerifyResult('UNSAT', nodes=0, elapsed=0.0,
-                             note=f"The grid as given already has {stubs0} stub(s) (max {MAX_STUBS}) "
-                                  f"and {loops0} loop(s) (max {MAX_LOOPS}) -- provably unsolvable "
-                                  f"from the global connection-count budget, no search needed.")
 
+def _search_parallel(grid, piece_pos, free_remaining, unfilled, node_budget, time_budget,
+                     workers, mir_x):
     if workers <= 1 or not unfilled:
-        return _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_budget)
+        return _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_budget,
+                            mir_x)
 
-    pos, dom = None, None
     root_pos, root_dom, frontier_empty = _pick_root_variable(grid, piece_pos, free_remaining, unfilled)
     if frontier_empty:
         return VerifyResult('UNSAT', nodes=0, elapsed=0.0,
@@ -693,20 +963,16 @@ def verify_parallel(state, node_budget=200000, time_budget=20.0, workers=4):
                                   "provably unsolvable, no search needed.")
 
     n_workers = min(workers, len(dom))
-    # If there are more root branches than worker slots, the executor has to run
-    # them in successive rounds (whichever worker frees up first grabs the next
-    # queued branch). Divide the per-branch budget by the number of rounds so
-    # the TOTAL wall-clock time stays close to the time_budget/node_budget the
-    # caller asked for, rather than silently multiplying it by ceil(branches /
-    # workers) -- "verify 200000 20" should mean "about 20 seconds", not
-    # "maybe 20, maybe 100, depending on how many pieces fit the root cell".
+    # If there are more root branches than worker slots, they run in
+    # successive rounds; divide the per-branch budget by the number of rounds
+    # so the total wall-clock time stays close to what was asked for.
     n_rounds = -(-len(dom) // n_workers)  # ceil division
     per_branch_time = time_budget / n_rounds
     per_branch_nodes = max(1, node_budget // n_rounds)
 
     branches = [
         _apply_candidate(grid, piece_pos, free_remaining, unfilled, pos, dirs, piece_choice)
-        + (per_branch_nodes, per_branch_time)
+        + (per_branch_nodes, per_branch_time, mir_x)
         for dirs, piece_choice in dom
     ]
 

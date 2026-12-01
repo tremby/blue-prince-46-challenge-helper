@@ -1,8 +1,7 @@
-from collections import deque
 import copy
 import contextlib
 from pipes_core import (
-    COLS, NROWS, NCOLS, DIRS, DELTA, OPPOSITE, CW,
+    COLS, NROWS, NCOLS, DIRS, OPPOSITE, CW,
     parse_cell, cell_str, all_cells, neighbor, allowed_dirs, parse_dirs,
     cell_type, orientations_for_type,
     PIECES, PieceRole, FIXED_PIECES, POOL_PIECES, CONSTRAINED_PIECES,
@@ -10,60 +9,77 @@ from pipes_core import (
 )
 from color import Color, ansi
 from style import get_style_by_role, colorname
+import pipes_rules as rules
+
+STARTING_STEPS = 60
 
 
 class PuzzleState:
+    """The live puzzle: placements in the order they were made, and the
+    player's position, step count, and elevator state.
+
+    grid[pos] = {'dirs': frozenset, 'type': str, 'piece': short_id,
+                 'fixed': bool, 'from': source pos (None for fixed cells)}
+    """
+
     def __init__(self):
-        # grid[pos] = {'dirs': frozenset, 'type': str, 'piece': short_id, 'fixed': bool}
         self.grid = {}
         self.piece_pos = {}          # short piece id -> pos, for EVERY placed piece (fixed + pool)
-        # history is a stack of FRAMES; each frame is a list of one or more
-        # raw actions {'pos': pos, 'prev': entry_or_None, 'new': entry_or_None}.
-        # A frame normally holds exactly one action (an ordinary place/clear),
-        # but operations that touch multiple cells at once (apply, a
-        # multi-target clear, clear-everything) record all of their actions
-        # into ONE shared frame via the batch() context manager below, so a
-        # single undo() reverts the whole operation in one step.
-        # 'prev' is the cell entry that occupied pos before an action (None
-        # if it was empty). 'new' is the cell entry after it (None if the
-        # action cleared it).
+        self.order = []              # positions of placed pool pieces, in placement order
+        self.player = {'pos': rules.ENT, 'steps': STARTING_STEPS, 'elevator': 'up', 'bal_entries': 0}
+        # history is a stack of snapshots, one per undoable command. Commands
+        # which touch several cells at once (apply, a multi-target clear,
+        # clear-everything) are recorded as one snapshot via batch(), so a
+        # single undo() reverts the whole operation.
         self.history = []
-        self._batch_stack = []       # supports nested batch() calls
+        self._batch_depth = 0
+        self._batch_before = None
         # set by cmd_verify when it finds a SAT witness; a list of steps the
         # REPL's 'apply' command can commit. Invalidated on any further
-        # mutation (place/clear/undo) so a stale plan can't silently be
-        # applied to a grid it no longer matches.
+        # mutation so a stale plan can't silently be applied to a grid it no
+        # longer matches.
         self.pending_plan = None
         for short, pdef in FIXED_PIECES.items():
-            self.grid[pdef.pos] = {'dirs': pdef.dirs, 'type': pdef.type, 'piece': short, 'fixed': True}
+            self.grid[pdef.pos] = {'dirs': pdef.dirs, 'type': pdef.type, 'piece': short,
+                                   'fixed': True, 'from': None}
             self.piece_pos[short] = pdef.pos
 
-    # ---------------- batching (single-undo multi-cell operations) ----------------
+    # ---------------- history ----------------
+
+    def snapshot(self):
+        return copy.deepcopy((self.grid, self.piece_pos, self.order, self.player))
+
+    def restore(self, snap):
+        self.grid, self.piece_pos, self.order, self.player = copy.deepcopy(snap)
 
     @contextlib.contextmanager
     def batch(self):
-        """Group every place()/clear() call made inside this `with` block into
-        a single history frame, so one undo() reverts all of them together.
-        Safe to call with zero actions inside (nothing gets recorded then) and
-        safe if an exception propagates out partway through (whatever
-        succeeded before the exception is still recorded as one frame, since
-        it already happened -- only future actions are prevented, undo isn't
-        retroactive)."""
-        frame = []
-        self._batch_stack.append(frame)
+        """Group every change made inside this `with` block into a single
+        undo step. Nothing is recorded if nothing changed. If an exception
+        propagates out, whatever succeeded before it is still recorded."""
+        if self._batch_depth == 0:
+            self._batch_before = self.snapshot()
+        self._batch_depth += 1
         try:
-            yield frame
+            yield
         finally:
-            self._batch_stack.pop()
-            if frame:
-                self.history.append(frame)
-            self.pending_plan = None
+            self._batch_depth -= 1
+            if self._batch_depth == 0:
+                if self.snapshot() != self._batch_before:
+                    self.history.append(self._batch_before)
+                    self.pending_plan = None
+                self._batch_before = None
 
-    def _record_action(self, action):
-        if self._batch_stack:
-            self._batch_stack[-1].append(action)
-        else:
-            self.history.append([action])
+    def undo(self):
+        """Revert the most recent undo step. Returns the positions whose
+        contents changed."""
+        if not self.history:
+            raise ValueError("Nothing to undo.")
+        before = self.history.pop()
+        changed = [p for p in all_cells() if before[0].get(p) != self.grid.get(p)]
+        self.restore(before)
+        self.pending_plan = None
+        return changed
 
     # ---------------- pool accounting ----------------
 
@@ -91,165 +107,290 @@ class PuzzleState:
             )
         return "\n".join(lines)
 
+    # ---------------- reachability and walking ----------------
+
+    def reach(self):
+        """(reachable cells, activated mir positions)."""
+        return rules.reach(self.grid)
+
+    def routes(self):
+        """Cheapest walks from the player's position; see rules.routes_from."""
+        return rules.routes_from(self.grid, self.player['pos'], self.player['elevator'])
+
+    def route_to(self, dest):
+        """(weight, steps, bal_entries, path, elevator_after) for the cheapest
+        walk from the player's position to `dest`, or None if unreachable."""
+        return rules.best_route(self.routes(), dest)
+
+    def move_to(self, dest):
+        """Walk the player to `dest` by the cheapest route, spending steps.
+        Returns the route used."""
+        route = self.route_to(dest)
+        if route is None:
+            raise ValueError(f"{cell_str(dest)} can't be walked to from {cell_str(self.player['pos'])}.")
+        _, steps, bals, _, elev = route
+        with self.batch():
+            self.player['pos'] = dest
+            self.player['steps'] -= steps
+            self.player['bal_entries'] += bals
+            self.player['elevator'] = elev
+        return route
+
+    def set_position(self, pos):
+        """Put the player at `pos` without spending anything (a correction)."""
+        if pos not in self.reach()[0]:
+            raise ValueError(f"{cell_str(pos)} isn't reachable.")
+        with self.batch():
+            self.player['pos'] = pos
+
+    def set_steps(self, steps):
+        with self.batch():
+            self.player['steps'] = steps
+
+    def set_elevator(self, elevator):
+        if elevator not in ('up', 'down'):
+            raise ValueError("The elevator is either 'up' or 'down'.")
+        with self.batch():
+            self.player['elevator'] = elevator
+
     # ---------------- placement ----------------
 
     def is_filled(self, pos):
         return pos in self.grid
 
-    def place(self, pos, dirs, piece_token):
-        """Attempt a placement of the named piece. If `pos` already holds a
-        (non-fixed) piece, it's replaced -- the old occupant is returned to
-        the pool first. Raises ValueError on any violation, leaving state
-        unchanged on failure. Returns the displaced entry (dict) if this was
-        a replacement, else None."""
+    def legal_sources(self, pos, dirs, short):
+        reachable, active = self.reach()
+        return rules.legal_sources(self.grid, reachable, active, pos, dirs, short)
+
+    def placement_problems(self, pos, dirs, short):
+        """Reasons `short` can't be placed at `pos` with `dirs` from any
+        neighbour, keyed by neighbour position, plus a None key for problems
+        which don't depend on the source."""
+        reachable, active = self.reach()
+        out = {}
+        for d in DIRS:
+            src = neighbor(pos, d)
+            if src is None:
+                continue
+            out[src] = rules.placement_problems(self.grid, reachable, active, pos, dirs, short, src)
+        common = set.intersection(*(set(v) for v in out.values())) if out else set()
+        result = {None: sorted(common)}
+        for src, probs in out.items():
+            rest = [p for p in probs if p not in common]
+            if rest:
+                result[src] = rest
+        return result
+
+    def choose_source(self, sources):
+        """Pick the source to place from among several: the player's
+        position if possible, otherwise the cheapest one to walk to."""
+        if self.player['pos'] in sources:
+            return self.player['pos']
+        routes = self.routes()
+        costed = [(rules.best_route(routes, s), s) for s in sources]
+        costed = [(r[0], cell_str(s), s) for r, s in costed if r is not None]
+        if not costed:
+            return sources[0]
+        return min(costed)[2]
+
+    def place(self, pos, dirs, piece_token, source=None):
+        """Place the named piece at the empty cell `pos`, from the cell
+        `source` (chosen automatically if not given), walking the player
+        there first. Raises ValueError, leaving the state unchanged, if it
+        isn't legal. Returns (source, route walked)."""
         short = resolve_piece(piece_token)
         pdef = PIECES[short]
-
         if pdef.role == PieceRole.FIXED:
             raise ValueError(f"{short} ({pdef.long}) is a fixed piece, placed automatically; "
                               f"it can't be placed manually.")
         if short in self.piece_pos:
             raise ValueError(f"{short} ({pdef.long}) has already been placed at "
                               f"{cell_str(self.piece_pos[short])}.")
-        if pos in self.grid and self.grid[pos]['fixed']:
-            raise ValueError(f"{cell_str(pos)} is a fixed cell and cannot be replaced.")
-
-        prev_copy = None
         if pos in self.grid:
-            prev_copy = dict(self.grid[pos])
-            del self.piece_pos[prev_copy['piece']]
-            del self.grid[pos]
+            what = "a fixed cell" if self.grid[pos]['fixed'] else f"already holds {self.grid[pos]['piece']}"
+            raise ValueError(f"{cell_str(pos)} is {what}; clear it first.")
 
-        try:
-            allowed = allowed_dirs(pos)
-            if not dirs <= allowed:
-                bad = dirs - allowed
-                raise ValueError(f"{cell_str(pos)}: direction(s) {sorted(bad)} would point off the "
-                                  f"grid (allowed here: {sorted(allowed)}).")
-            ctype = cell_type(dirs)  # raises if invalid size
-            if ctype != pdef.type:
-                raise ValueError(f"{short} ({pdef.long}) is a {pdef.type} cell, not {ctype}.")
-            if pdef.role == PieceRole.CONSTRAINED and not name_position_ok(short, pos):
-                raise ValueError(f"{short} ({pdef.long}) is not allowed at position {cell_str(pos)} "
-                                  f"(positional constraint).")
-        except ValueError:
-            # roll back the release of the previous occupant so failure is a no-op
-            if prev_copy is not None:
-                self.grid[pos] = prev_copy
-                self.piece_pos[prev_copy['piece']] = pos
-            raise
+        if source is None:
+            sources = self.legal_sources(pos, dirs, short)
+            if not sources:
+                raise ValueError(self._describe_problems(pos, dirs, short))
+            source = self.choose_source(sources)
+        else:
+            reachable, active = self.reach()
+            problems = rules.placement_problems(self.grid, reachable, active, pos, dirs, short, source)
+            if problems:
+                raise ValueError(f"Can't place {short} at {cell_str(pos)} from {cell_str(source)}: "
+                                 + "; ".join(problems) + ".")
 
-        new_entry = {'dirs': dirs, 'type': ctype, 'piece': short, 'fixed': False}
-        self.grid[pos] = new_entry
-        self.piece_pos[short] = pos
-        self._record_action({'pos': pos, 'prev': prev_copy, 'new': dict(new_entry)})
-        self.pending_plan = None
-        return prev_copy
+        with self.batch():
+            route = None
+            if self.player['pos'] != source:
+                route = self.move_to(source)
+            self.grid[pos] = {'dirs': dirs, 'type': pdef.type, 'piece': short,
+                              'fixed': False, 'from': source}
+            self.piece_pos[short] = pos
+            self.order.append(pos)
+        return source, route
+
+    def _describe_problems(self, pos, dirs, short):
+        reachable, active = self.reach()
+        pointing = [nb for d in DIRS if (nb := neighbor(pos, d)) is not None and nb in reachable
+                    and OPPOSITE[d] in rules.effective_dirs(self.grid, nb, active)]
+        head = f"Can't place {short} at {cell_str(pos)} {sorted(dirs)}: "
+        if not pointing:
+            return head + "no reachable cell has a connection pointing at it."
+        probs = self.placement_problems(pos, dirs, short)
+        parts = list(probs.get(None, []))
+        for src in sorted(pointing, key=cell_str):
+            if src in probs:
+                parts.append(f"from {cell_str(src)}: " + ", ".join(probs[src]))
+        return head + "; ".join(parts) + "."
+
+    def clear_many(self, positions):
+        """Remove several placed pieces at once, returning them to the pool.
+        Every later placement must still be legal without them (possibly
+        from a different source cell); otherwise nothing is cleared and
+        ValueError names the cells which would be stranded. Returns the
+        removed entries, keyed by position."""
+        positions = list(dict.fromkeys(positions))
+        for pos in positions:
+            if pos not in self.grid:
+                raise ValueError(f"{cell_str(pos)} is already empty.")
+            if self.grid[pos]['fixed']:
+                raise ValueError(f"{cell_str(pos)} is a fixed cell and cannot be cleared.")
+        drop = set(positions)
+        new_order = [p for p in self.order if p not in drop]
+        rebuilt, stranded = self._replay(new_order)
+        if stranded:
+            raise ValueError("Clearing that would strand later placements, which could no longer "
+                             "be placed from anywhere: "
+                             + ", ".join(f"{cell_str(p)} [{self.grid[p]['piece']}]" for p in stranded)
+                             + ". Clear those too, or undo instead.")
+        removed = {p: dict(self.grid[p]) for p in positions}
+        with self.batch():
+            for p in positions:
+                del self.piece_pos[self.grid[p]['piece']]
+            self.grid = rebuilt
+            self.order = new_order
+            if self.player['pos'] not in self.reach()[0]:
+                self.player['pos'] = rules.ENT
+        return removed
 
     def clear(self, pos):
-        """Remove whatever piece is placed at `pos`, returning it to the pool.
-        Raises ValueError if the cell is empty or fixed. Returns the removed entry."""
-        if pos not in self.grid:
-            raise ValueError(f"{cell_str(pos)} is already empty.")
-        if self.grid[pos]['fixed']:
-            raise ValueError(f"{cell_str(pos)} is a fixed cell and cannot be cleared.")
-        prev_copy = dict(self.grid[pos])
-        del self.piece_pos[prev_copy['piece']]
-        del self.grid[pos]
-        self._record_action({'pos': pos, 'prev': prev_copy, 'new': None})
-        self.pending_plan = None
-        return prev_copy
+        return self.clear_many([pos])[pos]
 
-    def undo(self):
-        """Reverts the most recent history FRAME (which may hold one action,
-        for an ordinary place/clear, or several, for a batched operation like
-        apply or a multi-target clear) as a single step. Returns the list of
-        positions touched, in the order they were reverted."""
-        if not self.history:
-            raise ValueError("Nothing to undo.")
-        frame = self.history.pop()
-        positions = []
-        for action in reversed(frame):
-            pos = action['pos']
-            if action['new'] is not None:
-                del self.piece_pos[action['new']['piece']]
-                del self.grid[pos]
-            if action['prev'] is not None:
-                self.grid[pos] = dict(action['prev'])
-                self.piece_pos[action['prev']['piece']] = pos
-            positions.append(pos)
-        self.pending_plan = None
-        return positions
+    def _replay(self, order):
+        """Rebuild the grid by replaying `order` from the fixed cells,
+        keeping each placement's source where it's still legal and otherwise
+        finding another. Returns (grid, stranded positions)."""
+        grid = {p: c for p, c in self.grid.items() if c['fixed']}
+        stranded = []
+        for pos in order:
+            cell = dict(self.grid[pos])
+            reachable, active = rules.reach(grid)
+            if rules.placement_problems(grid, reachable, active, pos, cell['dirs'],
+                                        cell['piece'], cell['from']):
+                sources = rules.legal_sources(grid, reachable, active, pos, cell['dirs'], cell['piece'])
+                if not sources:
+                    stranded.append(pos)
+                    continue
+                cell['from'] = sources[0]
+            grid[pos] = cell
+        return grid, stranded
+
+    def load_placements(self, placements):
+        """Replace the grid with the given placements ((pos, dirs, short,
+        source-or-None) tuples, in the order they were made). Placements
+        without a recorded source, or out of order, are ordered and sourced
+        automatically where possible. Raises ValueError if they can't all be
+        placed legally."""
+        layout = {p: c for p, c in self.grid.items() if c['fixed']}
+        for pos, dirs, short, source in placements:
+            if pos in layout:
+                raise ValueError(f"{cell_str(pos)} appears more than once.")
+            layout[pos] = {'dirs': dirs, 'type': PIECES[short].type, 'piece': short,
+                           'fixed': False, 'from': source}
+        given = [pos for pos, _, _, _ in placements]
+        # First try the order given, as recorded.
+        grid = {p: c for p, c in layout.items() if c['fixed']}
+        order = []
+        ok = True
+        for pos in given:
+            cell = layout[pos]
+            reachable, active = rules.reach(grid)
+            if cell['from'] is None or rules.placement_problems(
+                    grid, reachable, active, pos, cell['dirs'], cell['piece'], cell['from']):
+                ok = False
+                break
+            grid[pos] = cell
+            order.append(pos)
+        if not ok:
+            res = rules.find_order(layout)
+            if not res.ok:
+                raise ValueError("These placements can't all be made legally; stuck at "
+                                 + ", ".join(cell_str(p) for p in res.stuck) + ".")
+            grid = {p: c for p, c in layout.items() if c['fixed']}
+            order = []
+            for pos, src in res.order:
+                grid[pos] = dict(layout[pos], **{'from': src})
+                order.append(pos)
+        self.grid = grid
+        self.order = order
+        self.piece_pos = {c['piece']: p for p, c in grid.items()}
 
     def remaining_cells(self):
         return [p for p in all_cells() if p not in self.grid]
 
     # ---------------- graph queries (on CURRENT, possibly partial, grid) ----------------
 
-    def matched_edges(self, extra_grid=None):
-        """List of (posA, posB, dirFromA) complete connections among filled cells.
-        `extra_grid` (optional) can override/extend self.grid for hypothetical checks."""
-        g = self.grid if extra_grid is None else extra_grid
-        edges = []
-        seen = set()
-        for pos, cell in g.items():
-            for d in cell['dirs']:
-                nb = neighbor(pos, d)
-                if nb is None or nb not in g:
-                    continue
-                if OPPOSITE[d] in g[nb]['dirs']:
-                    key = frozenset((pos, nb))
-                    if key not in seen:
-                        seen.add(key)
-                        edges.append((pos, nb, d))
-        return edges
-
-    def adjacency(self, extra_grid=None):
-        g = self.grid if extra_grid is None else extra_grid
-        adj = {p: [] for p in g}
-        for a, b, d in self.matched_edges(extra_grid):
-            adj[a].append((b, d))
-            adj[b].append((a, OPPOSITE[d]))
+    def adjacency(self):
+        """{pos: [(neighbour, direction)]} over complete connections,
+        counting an activated mir as having all four connections."""
+        _, active = self.reach()
+        adj = {p: [] for p in self.grid}
+        for p in self.grid:
+            for d in rules.effective_dirs(self.grid, p, active):
+                nb = neighbor(p, d)
+                if nb is not None and nb in self.grid and rules.connected(self.grid, p, nb, active):
+                    adj[p].append((nb, d))
         return adj
 
-    def bfs_from(self, sources, extra_grid=None, blocked=frozenset()):
-        """BFS over matched-connection graph starting at `sources` (iterable of pos),
-        never entering any position in `blocked`. Returns dist dict pos->distance."""
-        g = self.grid if extra_grid is None else extra_grid
-        adj = self.adjacency(extra_grid)
+    def bfs_from(self, sources, blocked=frozenset()):
+        """Walking distances (in complete connections) from `sources`, never
+        entering any position in `blocked`. Returns dict pos->distance."""
+        adj = self.adjacency()
         dist = {}
-        q = deque()
-        for s in sources:
-            if s in g and s not in blocked:
-                dist[s] = 0
-                q.append(s)
-        while q:
-            cur = q.popleft()
-            for nb, d in adj.get(cur, []):
-                if nb in blocked or nb in dist:
-                    continue
-                dist[nb] = dist[cur] + 1
-                q.append(nb)
+        frontier = [s for s in sources if s in self.grid and s not in blocked]
+        for s in frontier:
+            dist[s] = 0
+        while frontier:
+            nxt = []
+            for cur in frontier:
+                for nb, _ in adj.get(cur, []):
+                    if nb in blocked or nb in dist:
+                        continue
+                    dist[nb] = dist[cur] + 1
+                    nxt.append(nb)
+            frontier = nxt
         return dist
 
-    def components(self, extra_grid=None):
-        g = self.grid if extra_grid is None else extra_grid
-        adj = self.adjacency(extra_grid)
+    def components(self):
+        adj = self.adjacency()
         seen = set()
         comps = []
-        for p in g:
+        for p in self.grid:
             if p in seen:
                 continue
-            comp = set()
-            q = deque([p])
+            comp = {p}
+            stack = [p]
             seen.add(p)
-            while q:
-                cur = q.popleft()
-                comp.add(cur)
-                for nb, d in adj.get(cur, []):
+            while stack:
+                cur = stack.pop()
+                for nb, _ in adj.get(cur, []):
                     if nb not in seen:
                         seen.add(nb)
-                        q.append(nb)
+                        comp.add(nb)
+                        stack.append(nb)
             comps.append(comp)
         return comps
 
@@ -541,6 +682,7 @@ class PuzzleState:
         lines.append("     " + ansi(fg=Color.YELLOW) + "     ".join(COLS) + ansi(reset=True))
         return "\n".join(lines)
 
+
     def cell_info(self, pos):
         if pos not in self.grid:
             return f"{cell_str(pos)}: empty"
@@ -548,12 +690,8 @@ class PuzzleState:
         pdef = PIECES[c['piece']]
         tag = " [FIXED]" if c['fixed'] else ""
         role_tag = f" <{pdef.role.value}>" if pdef.role != PieceRole.FIXED else ""
+        placed = ""
+        if not c['fixed']:
+            placed = f", placement #{self.order.index(pos) + 1} from {cell_str(c['from'])}"
         return (f"{cell_str(pos)}: {c['type']} dirs={sorted(c['dirs'])} "
-                f"piece={c['piece']} ({pdef.long}){role_tag}{tag}")
-
-    def snapshot(self):
-        return copy.deepcopy((self.grid, self.piece_pos, self.history))
-
-    def restore(self, snap):
-        self.grid, self.piece_pos, self.history = copy.deepcopy(snap)
-        self._batch_stack = []
+                f"piece={c['piece']} ({pdef.long}){role_tag}{tag}{placed}")
