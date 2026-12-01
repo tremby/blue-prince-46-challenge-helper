@@ -137,6 +137,8 @@ fn state_of(case: &Case) -> State {
 		elevator: elevator(&case.player.elevator),
 		bal_entries: case.player.bal_entries,
 		rot: Dirs::ALL,
+		// The Python version had no spr bonus.
+		spr_entered: true,
 	};
 	s
 }
@@ -259,9 +261,7 @@ fn check_solution(s: &State, layout: &Grid, v: &search::Verification) {
 	let plan = v.plan.as_ref().unwrap();
 	let mut replay = s.clone();
 	for st in &plan.steps {
-		replay
-			.place(st.pos, st.dirs, st.occ.piece().unwrap(), Some(st.source))
-			.unwrap();
+		replay.apply_step(st).unwrap();
 	}
 	assert_eq!(replay.player, plan.final_player);
 	assert_eq!(replay.grid.len(), 45);

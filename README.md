@@ -110,6 +110,10 @@ Routes avoid walking into `bal` (each entry is counted as 30 steps when choosing
 only real steps are spent), and entries into `bal` are counted separately.
 Between equally cheap routes, the one leaving the elevator up is taken, since that's never worse.
 
+The first time you walk into `spr`, you get as many steps as there are filled cells, the fixed ones
+and `spr` itself included; that's added automatically.
+Other steps picked up are recorded with `pickup`.
+
 `rot` is an X as far as the rules and the search go, but at any moment it can only be walked into
 through two adjacent sides, an L.
 Standing in it, you can turn it freely, so you can leave by (or place from) any side; it stays
@@ -126,6 +130,10 @@ places, since the other side is random.
 - `goto <cell>` – walk somewhere.
 - `at <cell>` – say where you are, without spending anything.
 - `elevator [up | down]` – show or set the elevator.
+- `pickup <what> <steps>` – record steps picked up, from `lunch` (`din`'s lunch box), `dinner`,
+  `pan`, `obs`, `lok`, `mir`, or `other`; or from `spr`, if its bonus wasn't picked up
+  automatically.
+  `pickups` lists them.
 - `rot [L]` – show or correct the sides `rot` can be walked into through: an L like `NE`, or one
   side if the other isn't known.
 - `dist <cell>` – the cheapest walk there, and graph distances from C1 and B8.
@@ -140,8 +148,8 @@ places, since the other side is random.
   and which constrained pieces are running out of room.
   Necessary conditions only, not a proof.
 - `verify [nodes] [seconds] [threads]` and `apply` – see below.
-- `save <file>`, `load <file>` – JSON, including order, sources, the player, and `rot`'s open
-  sides.
+- `save <file>`, `load <file>` – JSON, including order, sources, the player, `rot`'s open sides,
+  and the steps picked up.
   Older files without sources load in a legal order if there is one.
 - `help` lists everything.
 
@@ -250,10 +258,18 @@ best by: least shortfall below 1 step, then fewest `bal` entries, then earliest 
 steps left.
 Plans are sensible, not optimal.
 
+Of the steps there are to pick up, plans only count on `spr`'s, and only once `spr` is placed,
+since until then it's just some I as far as the search goes.
+Its bonus grows as the grid fills, so it's kept in reserve: a walk which would take steps below 1
+goes by way of `spr` first, if that leaves more.
+Walks which happen to pass through it pick it up anyway.
+
 Then it decides identities for the placeholders: `obs` then `lab` to the earliest L cells, `bal`
 to an I cell the plan never walks into (or the one entered least and latest), `uti` to the
 earliest D cell (opening `gar`'s fast travel sooner), `frz` to the D cell nearest `sau`, and any
 remaining piece of the right type to the rest.
+Then it makes the same placements again with the real pieces, so `spr`'s bonus is counted where
+it's picked up.
 
 ## Soft preferences
 

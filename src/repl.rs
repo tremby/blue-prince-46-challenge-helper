@@ -4,13 +4,13 @@
 use crate::checks;
 use crate::geom::{CellType, Dir, Dirs, Pos, iter_bits};
 use crate::grid::{ENT_POS, FOU_POS, Grid};
-use crate::pieces::{PieceId, ROT, Role};
+use crate::pieces::{PieceId, ROT, Role, SPR};
 use crate::plan::PlanStep;
 use crate::render::{self, RESET};
 use crate::rules::{self, Elevator, Hop, Route};
 use crate::save;
 use crate::search::{self, Limits, Outcome};
-use crate::state::State;
+use crate::state::{State, StepSource};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -42,6 +42,11 @@ Commands (short forms in brackets):
   goto [g] <cell>          Walk somewhere by the cheapest route.
   at <cell>                Say where you are, without spending anything.
   elevator [up | down]     Show or set the elevator.
+  pickup <what> <steps>    Record steps picked up (from lunch, dinner, pan,
+                           obs, lok, mir, or other). spr's bonus is picked
+                           up automatically on first walking into it: as
+                           many steps as there are filled cells.
+  pickups                  List the steps picked up.
   rot [L]                  Show or correct the sides rot can be walked into
                            through: an L like NE, or one side if the other
                            isn't known. Walking out of rot changes them; when
@@ -123,6 +128,8 @@ const COMMANDS: &[(&str, Command)] = &[
 	("at", Repl::cmd_at),
 	("elevator", Repl::cmd_elevator),
 	("rot", Repl::cmd_rot),
+	("pickup", Repl::cmd_pickup),
+	("pickups", Repl::cmd_pickups),
 	("check", Repl::cmd_check),
 	("c", Repl::cmd_check),
 	("hints", Repl::cmd_hints),
@@ -311,8 +318,15 @@ impl Repl {
 			Some(pos) => format!("; rot at {pos} {}", rot_open(p.rot)),
 			None => String::new(),
 		};
+		let spr = if p.spr_entered {
+			"; spr's bonus taken"
+		} else if self.state.grid.has(SPR) {
+			"; spr's bonus not taken yet"
+		} else {
+			""
+		};
 		format!(
-			"You're in {} with {} step(s) left; elevator {}; bal entered {} time(s){rot}.",
+			"You're in {} with {} step(s) left; elevator {}; bal entered {} time(s){rot}{spr}.",
 			p.pos, p.steps, p.elevator, p.bal_entries
 		)
 	}
@@ -881,6 +895,27 @@ impl Repl {
 		Ok(())
 	}
 
+	fn cmd_pickup(&mut self, args: &[String], out: Out) -> CmdResult {
+		let names: Vec<&str> = StepSource::ALL.iter().map(|x| x.name()).collect();
+		let usage = || format!("Usage: pickup <{}> <steps>", names.join(" | "));
+		let [what, n] = args else { return Err(usage()) };
+		let source = StepSource::parse(what)?;
+		let steps: i32 = n.parse().map_err(|_| usage())?;
+		self.state.pickup(source, steps)?;
+		let _ = writeln!(out, "{}", self.player_str());
+		Ok(())
+	}
+
+	fn cmd_pickups(&mut self, _: &[String], out: Out) -> CmdResult {
+		if self.state.pickups.is_empty() {
+			let _ = writeln!(out, "No steps picked up yet.");
+		}
+		for p in &self.state.pickups {
+			let _ = writeln!(out, "  {:+4} from {}", p.steps, p.source.name());
+		}
+		Ok(())
+	}
+
 	fn cmd_rot(&mut self, args: &[String], out: Out) -> CmdResult {
 		if let Some(a) = args.first() {
 			self.state.set_rot(
@@ -1035,14 +1070,21 @@ impl Repl {
 				" ".repeat(7)
 			};
 			let flag = if st.steps_left < 1 { "!" } else { " " };
-			let bal = if st.bal_entries > 0 {
-				"  (enters bal)"
-			} else {
-				""
-			};
+			let mut notes = String::new();
+			if st.bal_entries > 0 {
+				notes += "  (enters bal)";
+			}
+			if st.spr_bonus > 0 {
+				let via = if st.via.is_some() {
+					"by way of spr, "
+				} else {
+					""
+				};
+				notes += &format!("  ({via}+{} from spr)", st.spr_bonus);
+			}
 			let _ = writeln!(
 				out,
-				"  {:2}. place {:3} {:4} {p} from {}   {walk}  steps left {:3}{flag}   ({}, {}){bal}",
+				"  {:2}. place {:3} {:4} {p} from {}   {walk}  steps left {:3}{flag}   ({}, {}){notes}",
 				i + 1,
 				st.pos.to_string(),
 				st.dirs.to_string(),
@@ -1089,7 +1131,7 @@ impl Repl {
 		let mut applied = 0;
 		let result = self.state.batch(|s| {
 			for st in &steps {
-				s.place(st.pos, st.dirs, st.occ.piece().unwrap(), Some(st.source))?;
+				s.apply_step(st)?;
 				applied += 1;
 			}
 			Ok(())
@@ -1150,6 +1192,10 @@ impl Repl {
 						Pos::all().map(|p| p.to_string()).collect()
 					}
 					"elevator" if args.is_empty() => vec!["up".into(), "down".into()],
+					"pickup" if args.is_empty() => StepSource::ALL
+						.iter()
+						.map(|x| x.name().to_string())
+						.collect(),
 					"rot" if args.is_empty() => ["NE", "ES", "SW", "NW", "N", "E", "S", "W"]
 						.map(String::from)
 						.to_vec(),

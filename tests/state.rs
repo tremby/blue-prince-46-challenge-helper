@@ -184,8 +184,7 @@ fn solve_and_replay() {
 	let plan = v.plan.unwrap();
 	assert_eq!(rules::layout_problems(&plan.layout), Vec::<String>::new());
 	for st in &plan.steps {
-		s.place(st.pos, st.dirs, st.occ.piece().unwrap(), Some(st.source))
-			.unwrap();
+		s.apply_step(st).unwrap();
 	}
 	assert_eq!(s.player, plan.final_player);
 	assert_eq!(s.grid.len(), 45);
@@ -265,4 +264,65 @@ fn rot_saved() {
 	let mut t = State::new();
 	pipes::save::load_json(&mut t, &old).unwrap();
 	assert_eq!(t.player.rot, d("S"));
+}
+
+#[test]
+fn spr_bonus_on_first_entry() {
+	let mut s = placed(&[("C2", "NS", "spr"), ("C3", "SE", "obs")]);
+	// Placing obs from spr walked into it, with 5 cells filled.
+	assert!(s.player.spr_entered);
+	assert_eq!(s.player.steps, 60 - 1 + 4);
+	assert_eq!(s.pickups.len(), 1);
+	s.move_to(c("C1")).unwrap();
+	s.move_to(c("C3")).unwrap();
+	assert_eq!(s.player.steps, 63 - 1 - 2);
+	s.undo().unwrap();
+	s.undo().unwrap();
+	s.undo().unwrap();
+	assert!(!s.player.spr_entered);
+	assert_eq!((s.player.steps, s.pickups.len()), (60, 0));
+}
+
+#[test]
+fn pickups_recorded_and_saved() {
+	let mut s = placed(&[("C2", "NS", "spr")]);
+	s.pickup(pipes::state::StepSource::Pan, 3).unwrap();
+	s.pickup(pipes::state::StepSource::Spr, 4).unwrap();
+	assert!(s.pickup(pipes::state::StepSource::Spr, 4).is_err());
+	assert_eq!(s.player.steps, 67);
+	let mut t = State::new();
+	pipes::save::load_json(&mut t, &pipes::save::to_json(&s)).unwrap();
+	assert_eq!(t.pickups, s.pickups);
+	assert!(t.player.spr_entered);
+}
+
+/// With steps short, the plan goes by way of spr for its bonus, and the
+/// plan replays.
+#[test]
+fn plan_detours_by_spr() {
+	let mut s = placed(&[
+		("C2", "NS", "gal"),
+		("D1", "WN", "lab"),
+		("D2", "SN", "spr"),
+	]);
+	s.move_to(c("C2")).unwrap();
+	assert!(!s.player.spr_entered);
+	s.set_steps(3);
+	let limits = Limits {
+		nodes: u64::MAX,
+		time: Duration::from_secs(60),
+		workers: 1,
+	};
+	let v = search::verify(&s.grid, s.player, limits);
+	let plan = v.plan.expect("a plan");
+	let st = plan
+		.steps
+		.iter()
+		.find(|st| st.spr_bonus > 0)
+		.expect("spr's bonus taken");
+	assert!(st.spr_bonus > 6, "taken late, with more cells filled");
+	for st in &plan.steps {
+		s.apply_step(st).unwrap();
+	}
+	assert_eq!(s.player, plan.final_player);
 }

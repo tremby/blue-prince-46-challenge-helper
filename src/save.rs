@@ -4,7 +4,7 @@
 use crate::geom::{Dirs, Pos};
 use crate::pieces::PieceId;
 use crate::rules::{Elevator, Player};
-use crate::state::State;
+use crate::state::{Pickup, State, StepSource};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -12,6 +12,15 @@ struct SaveFile {
 	placed: Vec<Placement>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	player: Option<SavedPlayer>,
+	/// Steps picked up, in order.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pickups: Vec<SavedPickup>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedPickup {
+	from: String,
+	steps: i32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -34,6 +43,8 @@ struct SavedPlayer {
 	/// The sides rot can be walked into through, sorted alphabetically.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	rot: Vec<String>,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	spr_entered: bool,
 }
 
 fn dir_letters(d: Dirs) -> Vec<String> {
@@ -65,7 +76,16 @@ pub fn to_json(state: &State) -> String {
 			elevator: pl.elevator.to_string(),
 			bal_entries: pl.bal_entries,
 			rot: dir_letters(pl.rot),
+			spr_entered: pl.spr_entered,
 		}),
+		pickups: state
+			.pickups
+			.iter()
+			.map(|p| SavedPickup {
+				from: p.source.name().into(),
+				steps: p.steps,
+			})
+			.collect(),
 	};
 	serde_json::to_string_pretty(&file).unwrap()
 }
@@ -96,9 +116,20 @@ pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
 			} else {
 				Dirs::parse(&pl.rot.join(" "))?
 			},
+			spr_entered: pl.spr_entered,
 		}),
 		None => None,
 	};
+	let pickups = file
+		.pickups
+		.iter()
+		.map(|p| {
+			Ok(Pickup {
+				source: StepSource::parse(&p.from)?,
+				steps: p.steps,
+			})
+		})
+		.collect::<Result<Vec<_>, String>>()?;
 	let mut fresh = State::new();
 	fresh.load_placements(&placements)?;
 	state.batch(|s| {
@@ -107,6 +138,7 @@ pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
 		if let Some(pl) = player {
 			s.player = pl;
 		}
+		s.pickups = pickups;
 		// Files saved before rot's open sides were recorded, or with rot not
 		// placed.
 		if s.player.rot.is_empty() || !s.grid.has(crate::pieces::ROT) {

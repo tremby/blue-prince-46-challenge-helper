@@ -68,6 +68,8 @@ fn main() {
 				s = t;
 			}
 		}
+		// The Python version had no spr bonus.
+		s.player.spr_entered = true;
 		let v = search::verify(&s.grid, s.player, limits);
 		let Some(plan) = v.plan else { continue };
 		let cell = |p: Pos| p.to_string();
@@ -86,9 +88,7 @@ fn main() {
 			.steps
 			.iter()
 			.map(|st| {
-				replay
-					.place(st.pos, st.dirs, st.occ.piece().unwrap(), Some(st.source))
-					.unwrap();
+				replay.apply_step(st).unwrap();
 				json!({"pos": cell(st.pos), "dirs": st.dirs.to_string(), "piece": st.occ.to_string(),
 					"source": cell(st.source), "steps_left": st.steps_left, "bal_entries": st.bal_entries,
 					"elevator": replay.player.elevator.to_string()})

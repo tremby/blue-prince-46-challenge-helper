@@ -5,6 +5,7 @@
 use crate::geom::{CellType, Dir, Dirs, Pos};
 use crate::grid::{Cell, ENT_POS, Grid, Occupant};
 use crate::pieces::{PieceId, ROT};
+use crate::plan::PlanStep;
 use crate::rules::{self, Elevator, Player, Problem, Reach, Route, Routes};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -12,6 +13,66 @@ struct Snapshot {
 	grid: Grid,
 	order: Vec<Pos>,
 	player: Player,
+	pickups: Vec<Pickup>,
+}
+
+/// Where steps were picked up from. spr's bonus is recorded automatically;
+/// the rest are recorded by the player.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StepSource {
+	Spr,
+	/// din's lunch box, once carried into row 5 or above.
+	Lunch,
+	/// din's dinner.
+	Dinner,
+	Pan,
+	Obs,
+	Lok,
+	Mir,
+	Other,
+}
+
+impl StepSource {
+	pub const ALL: [StepSource; 8] = [
+		StepSource::Spr,
+		StepSource::Lunch,
+		StepSource::Dinner,
+		StepSource::Pan,
+		StepSource::Obs,
+		StepSource::Lok,
+		StepSource::Mir,
+		StepSource::Other,
+	];
+
+	pub fn name(self) -> &'static str {
+		match self {
+			StepSource::Spr => "spr",
+			StepSource::Lunch => "lunch",
+			StepSource::Dinner => "dinner",
+			StepSource::Pan => "pan",
+			StepSource::Obs => "obs",
+			StepSource::Lok => "lok",
+			StepSource::Mir => "mir",
+			StepSource::Other => "other",
+		}
+	}
+
+	pub fn parse(s: &str) -> Result<StepSource, String> {
+		let key = s.to_ascii_lowercase();
+		StepSource::ALL
+			.into_iter()
+			.find(|x| x.name() == key)
+			.ok_or_else(|| {
+				let names: Vec<&str> = StepSource::ALL.iter().map(|x| x.name()).collect();
+				format!("Unknown step source {s:?}; one of {}.", names.join(", "))
+			})
+	}
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Pickup {
+	pub source: StepSource,
+	pub steps: i32,
 }
 
 #[derive(Clone)]
@@ -20,6 +81,8 @@ pub struct State {
 	/// Positions of placed pool pieces, in placement order.
 	pub order: Vec<Pos>,
 	pub player: Player,
+	/// Steps picked up, in order.
+	pub pickups: Vec<Pickup>,
 	history: Vec<Snapshot>,
 	batch_depth: usize,
 	batch_before: Option<Snapshot>,
@@ -47,6 +110,7 @@ impl State {
 			grid: Grid::new(),
 			order: Vec::new(),
 			player: Player::default(),
+			pickups: Vec::new(),
 			history: Vec::new(),
 			batch_depth: 0,
 			batch_before: None,
@@ -59,6 +123,7 @@ impl State {
 			grid: self.grid.clone(),
 			order: self.order.clone(),
 			player: self.player,
+			pickups: self.pickups.clone(),
 		}
 	}
 
@@ -66,6 +131,7 @@ impl State {
 		self.grid = s.grid;
 		self.order = s.order;
 		self.player = s.player;
+		self.pickups = s.pickups;
 	}
 
 	/// Run `f` as a single undo step. Nothing is recorded if nothing changed;
@@ -133,11 +199,13 @@ impl State {
 			.route_to(dest)
 			.ok_or_else(|| format!("{dest} can't be walked to from {}.", self.player.pos))?;
 		self.batch(|s| {
-			s.player.pos = dest;
-			s.player.steps -= route.steps as i32;
-			s.player.bal_entries += route.bal_entries;
-			s.player.elevator = route.elevator;
-			s.player.rot = route.rot;
+			let bonus = s.player.walk(&s.grid, &route);
+			if bonus > 0 {
+				s.pickups.push(Pickup {
+					source: StepSource::Spr,
+					steps: bonus as i32,
+				});
+			}
 			Ok(())
 		})?;
 		Ok(route)
@@ -159,6 +227,34 @@ impl State {
 			s.player.steps = steps;
 			Ok(())
 		});
+	}
+
+	/// Make one step of a plan: walk by way of its `via` cell if any, then
+	/// place from its source.
+	pub fn apply_step(&mut self, st: &PlanStep) -> Result<(), String> {
+		self.batch(|s| {
+			if let Some(via) = st.via {
+				s.move_to(via)?;
+			}
+			s.place(st.pos, st.dirs, st.occ.piece().unwrap(), Some(st.source))?;
+			Ok(())
+		})
+	}
+
+	/// Record steps picked up. Recording spr's bonus by hand (if it wasn't
+	/// picked up automatically) marks it taken.
+	pub fn pickup(&mut self, source: StepSource, steps: i32) -> Result<(), String> {
+		if source == StepSource::Spr && self.player.spr_entered {
+			return Err("spr's bonus has already been taken.".into());
+		}
+		self.batch(|s| {
+			s.player.steps += steps;
+			if source == StepSource::Spr {
+				s.player.spr_entered = true;
+			}
+			s.pickups.push(Pickup { source, steps });
+			Ok(())
+		})
 	}
 
 	/// Say which sides rot can be walked into through (a correction): an L,

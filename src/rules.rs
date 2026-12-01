@@ -13,7 +13,9 @@
 
 use crate::geom::{ALL, CellType, Dir, Dirs, NCELLS, Pos, iter_bits, shift};
 use crate::grid::{Cell, ENT_POS, ENTRIES, FOU_POS, Grid, Occupant};
-use crate::pieces::{self, BAL, BOI, FOU, GAL, GAR, LOK, MIR, PMP, POL, PieceId, RM8, SAU, UTI};
+use crate::pieces::{
+	self, BAL, BOI, FOU, GAL, GAR, LOK, MIR, PMP, POL, PieceId, RM8, SAU, SPR, UTI,
+};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::fmt;
@@ -513,6 +515,32 @@ pub struct Player {
 	/// just the side it was placed from if the other is unknown. Empty if
 	/// rot isn't placed. Changed by walking out of rot (see [`Routes`]).
 	pub rot: Dirs,
+	/// Whether spr has been walked into, and so its bonus taken.
+	pub spr_entered: bool,
+}
+
+impl Player {
+	/// Walk `route` on `grid`: spend the steps, and pick up spr's bonus on
+	/// first walking into it, as many steps as there are filled cells
+	/// (fixed ones and spr itself included). Returns the bonus.
+	pub fn walk(&mut self, grid: &Grid, route: &Route) -> u32 {
+		self.pos = route.path.last().map_or(self.pos, |&(p, _)| p);
+		self.steps -= route.steps as i32;
+		self.bal_entries += route.bal_entries;
+		self.elevator = route.elevator;
+		self.rot = route.rot;
+		let enters_spr = grid
+			.find(SPR)
+			.is_some_and(|spr| route.path[1..].iter().any(|&(p, _)| p == spr));
+		if enters_spr && !self.spr_entered {
+			self.spr_entered = true;
+			let bonus = grid.len() as u32;
+			self.steps += bonus as i32;
+			bonus
+		} else {
+			0
+		}
+	}
 }
 
 impl Default for Player {
@@ -523,6 +551,7 @@ impl Default for Player {
 			elevator: Elevator::Up,
 			bal_entries: 0,
 			rot: Dirs::NONE,
+			spr_entered: false,
 		}
 	}
 }

@@ -25,7 +25,7 @@
 
 use crate::geom::{CellType, Dirs, Pos, iter_bits};
 use crate::grid::{Cell, Grid, Occupant};
-use crate::pieces::{BAL, FRZ, LAB, MIR, OBS, PieceId, SAU, UTI};
+use crate::pieces::{BAL, FRZ, LAB, MIR, OBS, PieceId, SAU, SPR, UTI};
 use crate::rules::{self, Hop, Player, Routes};
 
 /// Pieces whose identity is chosen here to suit the preferences.
@@ -47,6 +47,10 @@ pub struct PlanStep {
 	pub walk: u32,
 	/// Entries into bal on that walk.
 	pub bal_entries: u32,
+	/// A cell to walk to first: spr, for its bonus.
+	pub via: Option<Pos>,
+	/// spr's bonus, if the walk picks it up.
+	pub spr_bonus: u32,
 	pub path: Vec<(Pos, Hop)>,
 	/// Steps left after the walk.
 	pub steps_left: i32,
@@ -75,6 +79,62 @@ impl Plan {
 }
 
 type Sim = (Vec<PlanStep>, Player);
+
+/// A walk to a source, perhaps by way of spr.
+struct Walk {
+	player: Player,
+	steps: u32,
+	bal_entries: u32,
+	via: Option<Pos>,
+	spr_bonus: u32,
+	path: Vec<(Pos, Hop)>,
+}
+
+/// The walk to `src`. spr's bonus grows as the grid fills, so it's kept
+/// in reserve: if the walk would take steps below 1, and spr is placed but
+/// its bonus not yet taken, the walk goes by way of spr if that leaves more
+/// steps.
+fn walk_to(grid: &Grid, reach: &rules::Reach, routes: &Routes, player: Player, src: Pos) -> Walk {
+	let route = routes.to(src).unwrap();
+	let mut direct = player;
+	let bonus = direct.walk(grid, &route);
+	let plain = Walk {
+		player: direct,
+		steps: route.steps,
+		bal_entries: route.bal_entries,
+		via: None,
+		spr_bonus: bonus,
+		path: route.path,
+	};
+	let Some(spr) = grid.find(SPR) else {
+		return plain;
+	};
+	if direct.steps >= 1 || player.spr_entered || spr == src {
+		return plain;
+	}
+	let Some(first) = routes.to(spr) else {
+		return plain;
+	};
+	let mut detour = player;
+	let bonus = detour.walk(grid, &first);
+	let Some(second) = Routes::new(grid, reach, spr, detour.elevator, detour.rot).to(src) else {
+		return plain;
+	};
+	detour.walk(grid, &second);
+	if detour.steps <= direct.steps {
+		return plain;
+	}
+	let mut path = first.path;
+	path.extend_from_slice(&second.path[1..]);
+	Walk {
+		player: detour,
+		steps: first.steps + second.steps,
+		bal_entries: first.bal_entries + second.bal_entries,
+		via: Some(spr),
+		spr_bonus: bonus,
+		path,
+	}
+}
 
 /// Greedy walk-and-place simulation, or `None` if it gets stuck (meaning
 /// the layout has no legal order). With `noise`, up to that many random
@@ -118,41 +178,85 @@ fn simulate(
 			}
 		}
 		let (_, pos, src) = best?;
-		let route = routes.to(src).unwrap();
-		player.pos = src;
-		player.elevator = route.elevator;
-		player.rot = route.rot;
-		player.steps -= route.steps as i32;
-		player.bal_entries += route.bal_entries;
 		let cell = *layout.get(pos).unwrap();
-		grid.set(
+		steps.push(take_step(
+			&mut grid,
+			&mut player,
+			&reach,
+			&routes,
 			pos,
-			Cell {
-				from: Some(src),
-				..cell
-			},
-		);
+			cell,
+			src,
+		));
 		todo &= !pos.bit();
-		if cell.dirs.cell_type() == Some(CellType::X) {
-			// rot, the only X: its L faces the source, and the other side
-			// isn't known until it's offered.
-			player.rot = Dirs::of(&[pos.direction_to(src).unwrap()]);
-		}
 		if cell.occ.is(OBS) || cell.occ == Occupant::Any(CellType::L) {
 			obs_done = true;
 		}
-		steps.push(PlanStep {
-			pos,
-			dirs: cell.dirs,
-			occ: cell.occ,
-			source: src,
-			walk: route.steps,
-			bal_entries: route.bal_entries,
-			path: route.path,
-			steps_left: player.steps,
-		});
 	}
 	Some((steps, player))
+}
+
+/// Walk to `src` and place `cell` at `pos` from it.
+fn take_step(
+	grid: &mut Grid,
+	player: &mut Player,
+	reach: &rules::Reach,
+	routes: &Routes,
+	pos: Pos,
+	cell: Cell,
+	src: Pos,
+) -> PlanStep {
+	let walk = walk_to(grid, reach, routes, *player, src);
+	*player = walk.player;
+	grid.set(
+		pos,
+		Cell {
+			from: Some(src),
+			..cell
+		},
+	);
+	if cell.dirs.cell_type() == Some(CellType::X) {
+		// rot, the only X: its L faces the source, and the other side isn't
+		// known until it's offered.
+		player.rot = Dirs::of(&[pos.direction_to(src).unwrap()]);
+	}
+	PlanStep {
+		pos,
+		dirs: cell.dirs,
+		occ: cell.occ,
+		source: src,
+		walk: walk.steps,
+		bal_entries: walk.bal_entries,
+		via: walk.via,
+		spr_bonus: walk.spr_bonus,
+		path: walk.path,
+		steps_left: player.steps,
+	}
+}
+
+/// Make the same placements again, from the same sources, with `layout`'s
+/// identities; so spr's bonus is counted where it's picked up, now that
+/// it's known where spr is.
+fn recost(grid: &Grid, player: Player, layout: &Grid, steps: &[PlanStep]) -> Option<Sim> {
+	let mut grid = grid.clone();
+	let mut player = player;
+	let mut out = Vec::with_capacity(steps.len());
+	for st in steps {
+		let reach = rules::reach(&grid);
+		let routes = Routes::new(&grid, &reach, player.pos, player.elevator, player.rot);
+		routes.weight_to(st.source)?;
+		let cell = *layout.get(st.pos).unwrap();
+		out.push(take_step(
+			&mut grid,
+			&mut player,
+			&reach,
+			&routes,
+			st.pos,
+			cell,
+			st.source,
+		));
+	}
+	Some((out, player))
 }
 
 /// Up to `count` plans, the first without noise and the rest with. Some
@@ -337,9 +441,14 @@ pub fn make_plan(
 		}
 	}
 
-	for st in &mut steps {
-		st.occ = layout.get(st.pos).unwrap().occ;
-	}
+	let (steps, final_player) = recost(grid, player, &layout, &steps).unwrap_or_else(|| {
+		// Only if a walk no longer works, which a detour by way of spr could
+		// cause by leaving rot open differently. Keep the plan as made.
+		for st in &mut steps {
+			st.occ = layout.get(st.pos).unwrap().occ;
+		}
+		(steps, final_player)
+	});
 	let mir_note = layout
 		.find(MIR)
 		.filter(|&m| rules::reach(&layout).active & m.bit() != 0)
