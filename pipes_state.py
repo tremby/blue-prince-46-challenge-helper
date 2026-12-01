@@ -256,7 +256,6 @@ class PuzzleState:
     # ---------------- rendering ----------------
 
     def render(self):
-        obs_present = any(cell.get('piece') == 'obs' for cell in self.grid.values())
         uti_present = any(cell.get('piece') == 'uti' for cell in self.grid.values())
 
         GLYPHS = {
@@ -436,18 +435,16 @@ class PuzzleState:
                     piece = PIECES.get(cell['piece'])
                     role = piece.role
                     is_ant = cell['piece'] == 'ant'
-                    pretend_isolated = is_ant and not obs_present
                 except KeyError:
                     cell = None
                     role = None
                     is_ant = False
-                    pretend_isolated = False
                 line += get_style_by_role(role)
                 line += GLYPHS[frozenset([frozenset(["s", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
                 line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
-                if is_ant and not pretend_isolated:
+                if is_ant:
                     line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)]), frozenset(["n"])])]
-                elif not pretend_isolated and cell is not None and 'N' in cell['dirs']:
+                elif cell is not None and 'N' in cell['dirs']:
                     line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)]), frozenset(["n"])])]
                 else:
                     line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
@@ -466,37 +463,33 @@ class PuzzleState:
                     cell = self.grid[pos]
                     piece = PIECES.get(cell['piece'])
                     role = piece.role
-                    pretend_isolated = cell['piece'] == 'ant' and not obs_present
                 except KeyError:
                     cell = None
                     piece = None
                     role = None
-                    pretend_isolated = False
                 line += get_style_by_role(role)
-                if not pretend_isolated and cell is not None and cell['piece'] == 'gar' and uti_present:
+                if cell is not None and cell['piece'] == 'gar' and uti_present:
                     line += ' ' # Potentially-open garage
                 else:
-                    line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(role)]), frozenset(["s", *get_decoration_by_role(role)]), *([frozenset(["w"])] if not pretend_isolated and cell is not None and 'W' in cell['dirs'] else [])])]
+                    line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(role)]), frozenset(["s", *get_decoration_by_role(role)]), *([frozenset(["w"])] if cell is not None and 'W' in cell['dirs'] else [])])]
                 if cell is not None and cell['piece'] is not None:
                     line += colorname(piece.short, piece.color)
                     if piece.color is not None:
                         line += get_style_by_role(role)
                 else:
                     line += '   '
-                line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(role)]), frozenset(["s", *get_decoration_by_role(role)]), *([frozenset(["e"])] if not pretend_isolated and cell is not None and 'E' in cell['dirs'] else [])])]
+                line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(role)]), frozenset(["s", *get_decoration_by_role(role)]), *([frozenset(["e"])] if cell is not None and 'E' in cell['dirs'] else [])])]
                 try:
                     nextcell = self.grid[(col + 1, row)]
-                    next_pretend_isolated = nextcell['piece'] == 'ant' and not obs_present
                 except KeyError:
                     nextcell = None
-                    next_pretend_isolated = False
                 if pos[0] >= NCOLS - 1:
                     pass
-                elif cell is not None and nextcell is not None and not pretend_isolated and not next_pretend_isolated and 'E' in cell['dirs'] and 'W' in nextcell['dirs']:
+                elif cell is not None and nextcell is not None and 'E' in cell['dirs'] and 'W' in nextcell['dirs']:
                     line += GLYPHS[frozenset([frozenset(["w"]), frozenset(["e"])])]
-                elif cell is not None and not pretend_isolated and 'E' in cell['dirs']:
+                elif cell is not None and 'E' in cell['dirs']:
                     line += GLYPHS[frozenset([frozenset(["w"])])]
-                elif nextcell is not None and not next_pretend_isolated and 'W' in nextcell['dirs']:
+                elif nextcell is not None and 'W' in nextcell['dirs']:
                     line += get_style_by_role(PIECES.get(nextcell['piece']).role)
                     line += GLYPHS[frozenset([frozenset(["e"])])]
                     line += get_style_by_role(role)
@@ -513,12 +506,10 @@ class PuzzleState:
                     cell = self.grid[pos]
                     piece = PIECES.get(cell['piece'])
                     role = piece.role
-                    pretend_isolated = cell['piece'] == 'ant' and not obs_present
                 except KeyError:
                     cell = None
                     piece = None
                     role = None
-                    pretend_isolated = False
                 line += get_style_by_role(role)
                 if cell is not None and cell['piece'] == 'ent':
                     line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(PieceRole.FIXED)]), frozenset(["s", *get_decoration_by_role(PieceRole.FIXED)])])]
@@ -530,7 +521,7 @@ class PuzzleState:
                 else:
                     line += GLYPHS[frozenset([frozenset(["n", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
                     line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
-                    line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)]), *([frozenset(["s"])] if not pretend_isolated and cell is not None and 'S' in cell['dirs'] else [])])]
+                    line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)]), *([frozenset(["s"])] if cell is not None and 'S' in cell['dirs'] else [])])]
                     line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["e", *get_decoration_by_role(role)])])]
                     line += GLYPHS[frozenset([frozenset(["w", *get_decoration_by_role(role)]), frozenset(["n", *get_decoration_by_role(role)])])]
                     if pos[0] < NCOLS - 1:
