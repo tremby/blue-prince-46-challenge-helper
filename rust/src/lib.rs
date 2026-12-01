@@ -6,3 +6,4 @@ pub mod pieces;
 pub mod plan;
 pub mod rules;
 pub mod search;
+pub mod state;

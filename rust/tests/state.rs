@@ -1,0 +1,207 @@
+//! Tests for the rules, the live state, the search, and the planner, ported
+//! from the Python version's test_pipes.py.
+
+use pipes::geom::{Dirs, Pos};
+use pipes::pieces::{self, PieceId};
+use pipes::rules::{self, Elevator};
+use pipes::search::{self, Limits, Outcome};
+use pipes::state::State;
+use std::time::Duration;
+
+fn c(s: &str) -> Pos {
+	Pos::parse(s).unwrap()
+}
+
+fn d(s: &str) -> Dirs {
+	Dirs::parse(s).unwrap()
+}
+
+fn p(s: &str) -> PieceId {
+	PieceId::resolve(s).unwrap()
+}
+
+/// A state with the given (cell, dirs, piece) placements made in order.
+fn placed(steps: &[(&str, &str, &str)]) -> State {
+	let mut s = State::new();
+	for &(cell, dirs, piece) in steps {
+		s.place(c(cell), d(dirs), p(piece), None).unwrap();
+	}
+	s
+}
+
+#[test]
+fn must_connect_back() {
+	let mut s = State::new();
+	assert!(s.place(c("C2"), d("EW"), pieces::GAL, None).is_err());
+}
+
+#[test]
+fn source_must_be_reachable() {
+	let mut s = State::new();
+	// ant points down at C8, but nothing has reached ant yet.
+	assert!(
+		s.place(c("C8"), d("N"), pieces::STU, Some(c("C9")))
+			.is_err()
+	);
+}
+
+#[test]
+fn can_connect_to_unreachable_neighbor() {
+	// An L at C8 placed from B8 also connects up to ant, reaching it.
+	let s = placed(&[("C8", "WN", "lab")]);
+	assert!(s.reach().contains(c("C9")));
+}
+
+#[test]
+fn prerequisites() {
+	let mut s = State::new();
+	assert!(s.place(c("C8"), d("WS"), pieces::RM8, None).is_err());
+	s.place(c("C2"), d("NS"), pieces::GAL, None).unwrap();
+	s.place(c("C8"), d("WS"), pieces::RM8, None).unwrap();
+	assert!(s.place(c("D1"), d("W"), pieces::SAU, None).is_err());
+}
+
+#[test]
+fn rm8_wrong_turn() {
+	let mut s = placed(&[("C2", "NS", "gal")]);
+	// From B8, heading east: right is south, so W+N turns left.
+	assert!(s.place(c("C8"), d("WN"), pieces::RM8, None).is_err());
+}
+
+#[test]
+fn gar_orientation() {
+	let base = [
+		("C2", "NS", "gal"),
+		("C3", "SW", "obs"),
+		("B3", "EW", "wor"),
+		("A3", "EN", "lab"),
+	];
+	let mut s = placed(&base);
+	assert!(s.place(c("A4"), d("N"), pieces::GAR, None).is_err());
+	let mut s = placed(&base);
+	s.place(c("A4"), d("S"), pieces::GAR, None).unwrap();
+}
+
+fn mir_setup() -> State {
+	placed(&[
+		("C2", "NSEW", "rot"),
+		("B2", "EN", "obs"),
+		("D2", "WN", "lab"),
+		("C3", "S", "mir"),
+		("B3", "SE", "par"),
+		("D3", "SN", "wor"),
+		("D4", "SW", "pan"),
+	])
+}
+
+#[test]
+fn mir_needs_opposite_side() {
+	assert_eq!(mir_setup().reach().active, 0);
+}
+
+#[test]
+fn mir_activates() {
+	let mut s = mir_setup();
+	s.place(c("C4"), d("ES"), pieces::BIL, None).unwrap();
+	let r = s.reach();
+	assert_eq!(r.active, c("C3").bit());
+	use pipes::geom::Dir;
+	assert_eq!(
+		rules::mir_activation_sides(&s.grid, c("C3"), r.reachable),
+		Some((Dir::N, Dir::W))
+	);
+}
+
+#[test]
+fn cant_place_from_inactive_mir() {
+	let mut s = placed(&[("C2", "NS", "gal"), ("C3", "S", "mir")]);
+	assert!(
+		s.place(c("B3"), d("E"), pieces::STU, Some(c("C3")))
+			.is_err()
+	);
+}
+
+#[test]
+fn walk_and_undo() {
+	let mut s = placed(&[("C2", "NS", "gal"), ("C3", "SE", "obs")]);
+	assert_eq!(s.player.pos, c("C2"));
+	assert_eq!(s.player.steps, 59);
+	s.move_to(c("B8")).unwrap(); // C2 > C1, then fast travel to fou for 3
+	assert_eq!(s.player.steps, 55);
+	assert_eq!(s.player.elevator, Elevator::Up);
+	s.undo().unwrap();
+	assert_eq!(s.player.pos, c("C2"));
+	assert_eq!(s.player.steps, 59);
+}
+
+#[test]
+fn elevator() {
+	let mut s = State::new();
+	s.move_to(c("B8")).unwrap();
+	s.set_elevator(Elevator::Down);
+	assert!(s.route_to(c("C1")).is_none());
+}
+
+#[test]
+fn clear_refuses_to_strand() {
+	let mut s = placed(&[
+		("C2", "NS", "gal"),
+		("C3", "SE", "obs"),
+		("D3", "WN", "lab"),
+	]);
+	assert!(s.clear(c("C3")).is_err());
+	s.clear_many(&[c("C3"), c("D3")]).unwrap();
+	assert_eq!(s.order, [c("C2")]);
+}
+
+#[test]
+fn load_infers_order() {
+	let mut s = State::new();
+	s.load_placements(&[
+		(c("D3"), d("WN"), pieces::LAB, None),
+		(c("C3"), d("SE"), pieces::OBS, None),
+		(c("C2"), d("NS"), pieces::GAL, None),
+	])
+	.unwrap();
+	assert_eq!(s.order, [c("C2"), c("C3"), c("D3")]);
+}
+
+/// A full solve from a partly filled grid, then the plan replayed through
+/// the live state, which must accept every step and end where the plan
+/// says.
+#[test]
+fn solve_and_replay() {
+	let mut s = placed(&[("C2", "NS", "gal")]);
+	let limits = Limits {
+		nodes: u64::MAX,
+		time: Duration::from_secs(120),
+		workers: 1,
+	};
+	let v = search::verify(&s.grid, s.player, limits);
+	let Outcome::Sat(_) = v.result.outcome else {
+		panic!("not solved: {}", v.result.note);
+	};
+	let plan = v.plan.unwrap();
+	assert_eq!(rules::layout_problems(&plan.layout), Vec::<String>::new());
+	for st in &plan.steps {
+		s.place(st.pos, st.dirs, st.occ.piece().unwrap(), Some(st.source))
+			.unwrap();
+	}
+	assert_eq!(s.player, plan.final_player);
+	assert_eq!(s.grid.len(), 45);
+}
+
+#[test]
+fn parallel_solve_agrees() {
+	let s = placed(&[("C2", "NS", "gal")]);
+	let limits = Limits {
+		nodes: u64::MAX,
+		time: Duration::from_secs(120),
+		workers: 4,
+	};
+	let r = search::search(&s.grid, limits);
+	let Outcome::Sat(layout) = r.outcome else {
+		panic!("not solved: {}", r.note);
+	};
+	assert!(rules::layout_problems(&layout).is_empty());
+}

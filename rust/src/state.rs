@@ -1,0 +1,536 @@
+//! The live puzzle: placements in the order they were made, the player's
+//! position, step count, and elevator, and undo history.
+
+use crate::geom::{Dir, Dirs, Pos};
+use crate::grid::{Cell, ENT_POS, Grid, Occupant};
+use crate::pieces::PieceId;
+use crate::rules::{self, Elevator, Player, Problem, Reach, Route, Routes};
+
+#[derive(Clone, PartialEq, Eq)]
+struct Snapshot {
+	grid: Grid,
+	order: Vec<Pos>,
+	player: Player,
+}
+
+#[derive(Clone)]
+pub struct State {
+	pub grid: Grid,
+	/// Positions of placed pool pieces, in placement order.
+	pub order: Vec<Pos>,
+	pub player: Player,
+	history: Vec<Snapshot>,
+	batch_depth: usize,
+	batch_before: Option<Snapshot>,
+	/// Bumped by every recorded change, so a plan made earlier can tell it's
+	/// stale.
+	pub version: u64,
+}
+
+impl Default for State {
+	fn default() -> State {
+		State::new()
+	}
+}
+
+/// Why a placement is illegal: problems whatever the source, then those
+/// specific to each source.
+pub struct PlacementReport {
+	pub common: Vec<Problem>,
+	pub by_source: Vec<(Pos, Vec<Problem>)>,
+}
+
+impl State {
+	pub fn new() -> State {
+		State {
+			grid: Grid::new(),
+			order: Vec::new(),
+			player: Player::default(),
+			history: Vec::new(),
+			batch_depth: 0,
+			batch_before: None,
+			version: 0,
+		}
+	}
+
+	fn snapshot(&self) -> Snapshot {
+		Snapshot {
+			grid: self.grid.clone(),
+			order: self.order.clone(),
+			player: self.player,
+		}
+	}
+
+	fn restore(&mut self, s: Snapshot) {
+		self.grid = s.grid;
+		self.order = s.order;
+		self.player = s.player;
+	}
+
+	/// Run `f` as a single undo step. Nothing is recorded if nothing changed;
+	/// if `f` fails partway, whatever it changed is still recorded.
+	pub fn batch<T>(
+		&mut self,
+		f: impl FnOnce(&mut State) -> Result<T, String>,
+	) -> Result<T, String> {
+		if self.batch_depth == 0 {
+			self.batch_before = Some(self.snapshot());
+		}
+		self.batch_depth += 1;
+		let result = f(self);
+		self.batch_depth -= 1;
+		if self.batch_depth == 0 {
+			let before = self.batch_before.take().unwrap();
+			if before != self.snapshot() {
+				self.history.push(before);
+				self.version += 1;
+			}
+		}
+		result
+	}
+
+	pub fn can_undo(&self) -> bool {
+		!self.history.is_empty()
+	}
+
+	/// Revert the most recent undo step. Returns the positions whose
+	/// contents changed.
+	pub fn undo(&mut self) -> Result<Vec<Pos>, String> {
+		let before = self.history.pop().ok_or("Nothing to undo.")?;
+		let changed = Pos::all()
+			.filter(|&p| before.grid.get(p) != self.grid.get(p))
+			.collect();
+		self.restore(before);
+		self.version += 1;
+		Ok(changed)
+	}
+
+	// ---- reachability and walking ----
+
+	pub fn reach(&self) -> Reach {
+		rules::reach(&self.grid)
+	}
+
+	pub fn routes(&self) -> Routes {
+		Routes::new(
+			&self.grid,
+			&self.reach(),
+			self.player.pos,
+			self.player.elevator,
+		)
+	}
+
+	/// The cheapest walk from the player's position to `dest`.
+	pub fn route_to(&self, dest: Pos) -> Option<Route> {
+		self.routes().to(dest)
+	}
+
+	/// Walk the player to `dest` by the cheapest route, spending steps.
+	pub fn move_to(&mut self, dest: Pos) -> Result<Route, String> {
+		let route = self
+			.route_to(dest)
+			.ok_or_else(|| format!("{dest} can't be walked to from {}.", self.player.pos))?;
+		self.batch(|s| {
+			s.player.pos = dest;
+			s.player.steps -= route.steps as i32;
+			s.player.bal_entries += route.bal_entries;
+			s.player.elevator = route.elevator;
+			Ok(())
+		})?;
+		Ok(route)
+	}
+
+	/// Put the player at `pos` without spending anything (a correction).
+	pub fn set_position(&mut self, pos: Pos) -> Result<(), String> {
+		if !self.reach().contains(pos) {
+			return Err(format!("{pos} isn't reachable."));
+		}
+		self.batch(|s| {
+			s.player.pos = pos;
+			Ok(())
+		})
+	}
+
+	pub fn set_steps(&mut self, steps: i32) {
+		let _ = self.batch(|s| {
+			s.player.steps = steps;
+			Ok(())
+		});
+	}
+
+	pub fn set_elevator(&mut self, elevator: Elevator) {
+		let _ = self.batch(|s| {
+			s.player.elevator = elevator;
+			Ok(())
+		});
+	}
+
+	// ---- placement ----
+
+	pub fn legal_sources(&self, pos: Pos, dirs: Dirs, piece: PieceId) -> Vec<Pos> {
+		rules::legal_sources(&self.grid, &self.reach(), pos, dirs, Occupant::Piece(piece))
+	}
+
+	/// Why `piece` can't be placed at `pos` with `dirs`, from each neighbor.
+	pub fn placement_report(&self, pos: Pos, dirs: Dirs, piece: PieceId) -> PlacementReport {
+		let reach = self.reach();
+		let all: Vec<(Pos, Vec<Problem>)> = Dir::ALL
+			.into_iter()
+			.filter_map(|d| pos.neighbor(d))
+			.map(|src| {
+				let probs = rules::placement_problems(
+					&self.grid,
+					&reach,
+					pos,
+					dirs,
+					Occupant::Piece(piece),
+					Some(src),
+				);
+				(src, probs)
+			})
+			.collect();
+		let common: Vec<Problem> = match all.first() {
+			Some((_, first)) => first
+				.iter()
+				.filter(|p| all.iter().all(|(_, ps)| ps.contains(p)))
+				.cloned()
+				.collect(),
+			None => Vec::new(),
+		};
+		let by_source = all
+			.into_iter()
+			.map(|(src, ps)| {
+				(
+					src,
+					ps.into_iter()
+						.filter(|p| !common.contains(p))
+						.collect::<Vec<_>>(),
+				)
+			})
+			.filter(|(_, ps)| !ps.is_empty())
+			.collect();
+		PlacementReport { common, by_source }
+	}
+
+	/// Pick the source to place from: the player's position if possible,
+	/// otherwise the cheapest to walk to.
+	pub fn choose_source(&self, sources: &[Pos]) -> Pos {
+		if sources.contains(&self.player.pos) {
+			return self.player.pos;
+		}
+		let routes = self.routes();
+		sources
+			.iter()
+			.filter_map(|&s| routes.weight_to(s).map(|w| (w, s.col(), s.row(), s)))
+			.min()
+			.map_or(sources[0], |t| t.3)
+	}
+
+	/// Place `piece` at the empty cell `pos`, from `source` (chosen
+	/// automatically if not given), walking the player there first. Leaves
+	/// the state unchanged if it isn't legal. Returns the source and the
+	/// route walked, if any.
+	pub fn place(
+		&mut self,
+		pos: Pos,
+		dirs: Dirs,
+		piece: PieceId,
+		source: Option<Pos>,
+	) -> Result<(Pos, Option<Route>), String> {
+		if piece.is_fixed() {
+			return Err(format!(
+				"{piece} ({}) is a fixed piece, placed automatically; it can't be placed manually.",
+				piece.def().long
+			));
+		}
+		if let Some(at) = self.grid.find(piece) {
+			return Err(format!(
+				"{piece} ({}) has already been placed at {at}.",
+				piece.def().long
+			));
+		}
+		if let Some(c) = self.grid.get(pos) {
+			return Err(if c.is_fixed() {
+				format!("{pos} is a fixed cell.")
+			} else {
+				format!("{pos} already holds {}; clear it first.", c.occ)
+			});
+		}
+		let source = match source {
+			None => {
+				let sources = self.legal_sources(pos, dirs, piece);
+				if sources.is_empty() {
+					return Err(self.describe_problems(pos, dirs, piece));
+				}
+				self.choose_source(&sources)
+			}
+			Some(src) => {
+				let probs = rules::placement_problems(
+					&self.grid,
+					&self.reach(),
+					pos,
+					dirs,
+					Occupant::Piece(piece),
+					Some(src),
+				);
+				if !probs.is_empty() {
+					return Err(format!(
+						"Can't place {piece} at {pos} from {src}: {}.",
+						join(&probs)
+					));
+				}
+				src
+			}
+		};
+		let route = self.batch(|s| {
+			let route = if s.player.pos != source {
+				Some(s.move_to(source)?)
+			} else {
+				None
+			};
+			s.grid.set(
+				pos,
+				Cell {
+					from: Some(source),
+					..Cell::new(dirs, Occupant::Piece(piece))
+				},
+			);
+			s.order.push(pos);
+			Ok(route)
+		})?;
+		Ok((source, route))
+	}
+
+	pub fn describe_problems(&self, pos: Pos, dirs: Dirs, piece: PieceId) -> String {
+		let reach = self.reach();
+		let head = format!("Can't place {piece} at {pos} {dirs}: ");
+		let pointing: Vec<Pos> = Dir::ALL
+			.into_iter()
+			.filter_map(|d| pos.neighbor(d).map(|nb| (d, nb)))
+			.filter(|&(d, nb)| {
+				reach.contains(nb)
+					&& rules::effective_dirs(&self.grid, nb, reach.active).contains(d.opposite())
+			})
+			.map(|(_, nb)| nb)
+			.collect();
+		if pointing.is_empty() {
+			return head + "no reachable cell has a connection pointing at it.";
+		}
+		let report = self.placement_report(pos, dirs, piece);
+		let mut parts: Vec<String> = report.common.iter().map(|p| p.to_string()).collect();
+		let mut pointing = pointing;
+		pointing.sort_by_key(|p| p.to_string());
+		for src in pointing {
+			if let Some((_, probs)) = report.by_source.iter().find(|(s, _)| *s == src) {
+				parts.push(format!("from {src}: {}", join_with(probs, ", ")));
+			}
+		}
+		head + &parts.join("; ") + "."
+	}
+
+	/// Remove several placed pieces at once, returning them to the pool.
+	/// Every later placement must still be legal without them (possibly
+	/// from a different source); otherwise nothing is cleared and the error
+	/// names the cells which would be stranded. Returns the removed cells.
+	pub fn clear_many(&mut self, positions: &[Pos]) -> Result<Vec<(Pos, Cell)>, String> {
+		let mut drop = 0u64;
+		for &pos in positions {
+			let c = self
+				.grid
+				.get(pos)
+				.ok_or_else(|| format!("{pos} is already empty."))?;
+			if c.is_fixed() {
+				return Err(format!("{pos} is a fixed cell and cannot be cleared."));
+			}
+			drop |= pos.bit();
+		}
+		let new_order: Vec<Pos> = self
+			.order
+			.iter()
+			.copied()
+			.filter(|p| drop & p.bit() == 0)
+			.collect();
+		let (rebuilt, stranded) = self.replay(&new_order);
+		if !stranded.is_empty() {
+			let names: Vec<String> = stranded
+				.iter()
+				.map(|&p| format!("{p} [{}]", self.grid.get(p).unwrap().occ))
+				.collect();
+			return Err(format!(
+				"Clearing that would strand later placements, which could no longer be placed from \
+				 anywhere: {}. Clear those too, or undo instead.",
+				names.join(", ")
+			));
+		}
+		let mut removed = Vec::new();
+		let mut seen = 0u64;
+		for &p in positions {
+			if seen & p.bit() == 0 {
+				removed.push((p, *self.grid.get(p).unwrap()));
+				seen |= p.bit();
+			}
+		}
+		self.batch(|s| {
+			s.grid = rebuilt;
+			s.order = new_order;
+			if !s.reach().contains(s.player.pos) {
+				s.player.pos = ENT_POS;
+			}
+			Ok(())
+		})?;
+		Ok(removed)
+	}
+
+	pub fn clear(&mut self, pos: Pos) -> Result<Cell, String> {
+		Ok(self.clear_many(&[pos])?[0].1)
+	}
+
+	/// Rebuild the grid by replaying `order` from the fixed cells, keeping
+	/// each placement's source where it's still legal and otherwise finding
+	/// another. Returns the grid and the stranded positions.
+	fn replay(&self, order: &[Pos]) -> (Grid, Vec<Pos>) {
+		let mut grid = self.grid.subset(0);
+		let mut stranded = Vec::new();
+		for &pos in order {
+			let mut cell = *self.grid.get(pos).unwrap();
+			let reach = rules::reach(&grid);
+			let keep = cell.from.is_some_and(|src| {
+				rules::placement_ok(&grid, &reach, pos, cell.dirs, cell.occ, src)
+			});
+			if !keep {
+				match rules::legal_sources(&grid, &reach, pos, cell.dirs, cell.occ).first() {
+					Some(&src) => cell.from = Some(src),
+					None => {
+						stranded.push(pos);
+						continue;
+					}
+				}
+			}
+			grid.set(pos, cell);
+		}
+		(grid, stranded)
+	}
+
+	/// Replace the grid with the given placements, in the order they were
+	/// made. Placements without a recorded source, or out of order, are
+	/// ordered and sourced automatically where possible. Doesn't touch the
+	/// player or history.
+	pub fn load_placements(
+		&mut self,
+		placements: &[(Pos, Dirs, PieceId, Option<Pos>)],
+	) -> Result<(), String> {
+		let mut layout = Grid::new();
+		for &(pos, dirs, piece, from) in placements {
+			if layout.is_filled(pos) {
+				return Err(format!("{pos} appears more than once."));
+			}
+			if layout.has(piece) {
+				return Err(format!("{piece} appears more than once."));
+			}
+			if dirs.cell_type() != Some(piece.ctype()) {
+				return Err(format!(
+					"{piece} at {pos} is a {} cell, not {dirs}.",
+					piece.ctype()
+				));
+			}
+			layout.set(
+				pos,
+				Cell {
+					from,
+					..Cell::new(dirs, Occupant::Piece(piece))
+				},
+			);
+		}
+		// First try the order given, as recorded.
+		let mut grid = Grid::new();
+		let mut order = Vec::new();
+		for &(pos, ..) in placements {
+			let cell = *layout.get(pos).unwrap();
+			let reach = rules::reach(&grid);
+			match cell.from {
+				Some(src) if rules::placement_ok(&grid, &reach, pos, cell.dirs, cell.occ, src) => {
+					grid.set(pos, cell);
+					order.push(pos);
+				}
+				_ => break,
+			}
+		}
+		if order.len() < placements.len() {
+			let res = rules::find_order(&layout, 0);
+			if !res.ok() {
+				let cells: Vec<String> = crate::geom::iter_bits(res.stuck)
+					.map(|p| p.to_string())
+					.collect();
+				return Err(format!(
+					"These placements can't all be made legally; stuck at {}.",
+					cells.join(", ")
+				));
+			}
+			grid = Grid::new();
+			order.clear();
+			for (pos, src) in res.order {
+				grid.set(
+					pos,
+					Cell {
+						from: Some(src),
+						..*layout.get(pos).unwrap()
+					},
+				);
+				order.push(pos);
+			}
+		}
+		self.grid = grid;
+		self.order = order;
+		Ok(())
+	}
+
+	pub fn remaining_cells(&self) -> Vec<Pos> {
+		Pos::all().filter(|&p| !self.grid.is_filled(p)).collect()
+	}
+
+	/// Walking distances from `sources`, never entering `blocked`.
+	pub fn distances_from(&self, sources: &[Pos], blocked: u64) -> [Option<u32>; 45] {
+		let active = self.reach().active;
+		let mut dist = [None; 45];
+		let mut frontier: Vec<Pos> = sources
+			.iter()
+			.copied()
+			.filter(|&s| self.grid.is_filled(s) && blocked & s.bit() == 0)
+			.collect();
+		for s in &frontier {
+			dist[s.index()] = Some(0);
+		}
+		while !frontier.is_empty() {
+			let mut next = Vec::new();
+			for cur in frontier {
+				let d = dist[cur.index()].unwrap();
+				for nb in rules::walk_neighbors(&self.grid, cur, active) {
+					if blocked & nb.bit() == 0 && dist[nb.index()].is_none() {
+						dist[nb.index()] = Some(d + 1);
+						next.push(nb);
+					}
+				}
+			}
+			frontier = next;
+		}
+		dist
+	}
+
+	/// The placement number (1-based) of a piece, if placed from the pool.
+	pub fn placement_number(&self, piece: PieceId) -> Option<usize> {
+		let pos = self.grid.find(piece)?;
+		self.order.iter().position(|&p| p == pos).map(|i| i + 1)
+	}
+}
+
+fn join(probs: &[Problem]) -> String {
+	join_with(probs, "; ")
+}
+
+fn join_with(probs: &[Problem], sep: &str) -> String {
+	probs
+		.iter()
+		.map(|p| p.to_string())
+		.collect::<Vec<_>>()
+		.join(sep)
+}
