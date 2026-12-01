@@ -21,13 +21,27 @@
 //! - Order rules already hopeless, such as rm8 with no side left that it
 //!   could be placed from; once the entries are joined (so the grid will be a
 //!   tree), rm8 and boi must suit the side they join through.
+//! - The balance of connections between the colors of a chessboard (see
+//!   `Search::colors_balance`).
 //! - Dead regions (no entry and nothing left open) and type counts.
+//!
+//! Unless the entries are already joined, layouts in which they join and
+//! those in which they never do are searched separately, the first first.
+//! Once joined, the cap is 1 and nearly every move is forced; while they
+//! must stay apart, no cell may connect to both graphs. Searching both at
+//! once wastes a lot of time among hopeless layouts which keep the entries
+//! apart.
+//!
+//! The search starts with a series of short runs which break ties at
+//! random, each giving up after a number of nodes; these find most
+//! solutions far sooner than one long run, which can get lost in a hopeless
+//! corner. Then, with the rest of the time, comes one complete run.
 //!
 //! mir is searched as a plain D: activating it as an X never makes the
 //! puzzle easier, since it costs connections and makes loops. The exception
 //! is a grid where it's already activated, which is searched with it as an X.
 
-use crate::geom::{ALL, CellType, Dir, Dirs, NCELLS, Pos, iter_bits, neighbors};
+use crate::geom::{ALL, CellType, Dir, Dirs, NCELLS, Pos, iter_bits, neighbors, shift};
 use crate::grid::{Cell, ENT_POS, ENTRIES, FOU_POS, Grid, Occupant};
 use crate::pieces::{self, GAL, LOK, MIR, PMP, POL, PieceId, RM8, SAU};
 use crate::plan::{self, Plan};
@@ -121,16 +135,18 @@ struct Tables {
 	named: Vec<[Vec<(PieceId, Dirs)>; 5]>,
 	mir: Vec<Vec<Dirs>>,
 	legal_types: [u8; NCELLS],
-	/// Least candidate cost, by allowed directions, types available, and
-	/// profile code; see [`Profile`].
+	/// Least candidate cost, by whether the entries are to stay apart,
+	/// allowed directions, types available, and profile code; see
+	/// [`Profile`].
 	min_cost: Vec<u8>,
 }
 
 const PROFILE_CODES: usize = 625; // five states for each of four sides
 const NO_FIT: u8 = 99;
 
-fn min_cost_index(allowed: Dirs, types: u8, code: u16) -> usize {
-	(allowed.bits() as usize * 32 + types as usize) * PROFILE_CODES + code as usize
+fn min_cost_index(apart: bool, allowed: Dirs, types: u8, code: u16) -> usize {
+	((apart as usize * 16 + allowed.bits() as usize) * 32 + types as usize) * PROFILE_CODES
+		+ code as usize
 }
 
 fn tables() -> &'static Tables {
@@ -166,20 +182,22 @@ fn tables() -> &'static Tables {
 			});
 			legal_types[pos.index()] = rules::legal_types_at(pos);
 		}
-		let mut min_cost = vec![NO_FIT; 16 * 32 * PROFILE_CODES];
-		for allowed in 0..16u8 {
-			let allowed = Dirs::from_bits(allowed);
-			for types in 0..32u8 {
-				for code in 0..PROFILE_CODES as u16 {
-					let prof = Profile::decode(code);
-					let best = CellType::ALL
-						.into_iter()
-						.filter(|t| types & t.bit() != 0)
-						.flat_map(|t| t.orientations(allowed))
-						.map(|o| prof.cost(o))
-						.min()
-						.map_or(NO_FIT, |c| c as u8);
-					min_cost[min_cost_index(allowed, types, code)] = best;
+		let mut min_cost = vec![NO_FIT; 2 * 16 * 32 * PROFILE_CODES];
+		for apart in [false, true] {
+			for allowed in 0..16u8 {
+				let allowed = Dirs::from_bits(allowed);
+				for types in 0..32u8 {
+					for code in 0..PROFILE_CODES as u16 {
+						let prof = Profile::decode(code);
+						let best = CellType::ALL
+							.into_iter()
+							.filter(|t| types & t.bit() != 0)
+							.flat_map(|t| t.orientations(allowed))
+							.map(|o| prof.cost(o, apart))
+							.min()
+							.unwrap_or(NO_FIT as u32);
+						min_cost[min_cost_index(apart, allowed, types, code)] = best as u8;
+					}
 				}
 			}
 		}
@@ -240,8 +258,12 @@ impl Profile {
 
 	/// A lower bound on what giving the cell connections `o` adds to
 	/// stubs + 2 * loops: a stub per mismatch with a filled neighbor, and a
-	/// loop per extra connection accepted from the same entry's graph.
-	fn cost(&self, o: Dirs) -> u32 {
+	/// loop per extra connection accepted from the same entry's graph. If
+	/// the entries are to stay `apart`, connecting to both is ruled out.
+	fn cost(&self, o: Dirs, apart: bool) -> u32 {
+		if apart && !o.and(self.ent).is_empty() && !o.and(self.fou).is_empty() {
+			return NO_FIT as u32;
+		}
 		let loops = |s: Dirs| s.and(o).len().saturating_sub(1);
 		self.ent.minus(o).len()
 			+ self.fou.minus(o).len()
@@ -312,13 +334,22 @@ struct Search<'a> {
 	loops: u32,
 	/// mir is already activated, and searched as an X; its own connection.
 	mir_x: Option<(Pos, Dirs)>,
+	/// Which future is being searched: layouts in which the entries stay
+	/// apart, or those in which they join.
+	apart: bool,
 	ctl: &'a Control,
+	/// Whether the search so far has covered everything it set out to.
 	exhausted: bool,
+	/// For restarts: breaks ties at random, and gives up after a number of
+	/// nodes.
+	rng: Option<fastrand::Rng>,
+	run_nodes: u64,
+	run_limit: u64,
 }
 
 impl Search<'_> {
 	fn deadline_hit(&mut self) -> bool {
-		if self.ctl.hit() {
+		if self.run_nodes >= self.run_limit || self.ctl.hit() {
 			self.exhausted = false;
 			true
 		} else {
@@ -335,6 +366,18 @@ impl Search<'_> {
 
 	fn cap(&self, joined: bool) -> u32 {
 		rules::connection_cap(joined, self.mir_x.is_some())
+	}
+
+	/// The slack left: the cap, less what's used, less the least the cells
+	/// bordering the filled ones must add. `None` if that's negative, or the
+	/// entries have joined while searching for layouts where they don't.
+	fn slack(&self, remaining: u64, g: &Graphs, types: u8) -> Option<u32> {
+		if self.apart && g.joined {
+			return None;
+		}
+		let used = self.stubs + 2 * self.loops;
+		let bound = self.future_cost_bound(remaining, g, types, self.apart);
+		self.cap(!self.apart).checked_sub(used + bound)
 	}
 
 	fn profile(&self, c: Pos, g: &Graphs) -> Profile {
@@ -359,16 +402,16 @@ impl Search<'_> {
 		p
 	}
 
-	fn min_cost(&self, c: Pos, prof: &Profile, types: u8) -> u32 {
-		tables().min_cost[min_cost_index(c.allowed_dirs(), types, prof.code())] as u32
+	fn min_cost(&self, c: Pos, prof: &Profile, types: u8, apart: bool) -> u32 {
+		tables().min_cost[min_cost_index(apart, c.allowed_dirs(), types, prof.code())] as u32
 	}
 
 	/// A lower bound on how much filling `remaining` must add to
 	/// stubs + 2 * loops. Each empty cell's cost is counted against its filled
 	/// neighbors only, so no pair counts twice and the costs add up.
-	fn future_cost_bound(&self, remaining: u64, g: &Graphs, types: u8) -> u32 {
+	fn future_cost_bound(&self, remaining: u64, g: &Graphs, types: u8, apart: bool) -> u32 {
 		iter_bits(remaining & neighbors(self.grid.filled()))
-			.map(|c| self.min_cost(c, &self.profile(c, g), types))
+			.map(|c| self.min_cost(c, &self.profile(c, g), types, apart))
 			.sum()
 	}
 
@@ -417,21 +460,16 @@ impl Search<'_> {
 
 	/// The frontier cell with the fewest candidates fitting the budget, and
 	/// those candidates; `None` if the budget is already blown.
-	fn pick(&self, frontier: u64, remaining: u64, g: &Graphs) -> Option<(Pos, Dom)> {
+	fn pick(&mut self, frontier: u64, remaining: u64, g: &Graphs) -> Option<(Pos, Dom)> {
 		let types = self.types_left();
-		let slack = self.cap(g.joined) as i64
-			- (self.stubs + 2 * self.loops) as i64
-			- self.future_cost_bound(remaining, g, types) as i64;
-		if slack < 0 {
-			return None;
-		}
-		let mut best: Option<((usize, i32), Pos, Dom)> = None;
+		let slack = self.slack(remaining, g, types)?;
+		let mut best: Option<((usize, i32, u32), Pos, Dom)> = None;
 		for pos in iter_bits(frontier) {
 			let prof = self.profile(pos, g);
-			let limit = self.min_cost(pos, &prof, types) as i64 + slack;
+			let limit = self.min_cost(pos, &prof, types, self.apart) + slack;
 			let mut dom = Dom::new();
 			for &c in self.domain(pos).as_slice() {
-				if prof.cost(c.dirs) as i64 <= limit {
+				if prof.cost(c.dirs, self.apart) <= limit {
 					dom.push(c);
 				}
 			}
@@ -439,12 +477,73 @@ impl Search<'_> {
 				return Some((pos, dom));
 			}
 			let filled_nbs = (neighbors(pos.bit()) & self.grid.filled()).count_ones() as i32;
-			let key = (dom.len, -filled_nbs);
+			let tie = self.rng.as_mut().map_or(0, |r| r.u32(..));
+			let key = (dom.len, -filled_nbs, tie);
 			if best.as_ref().is_none_or(|b| key < b.0) {
 				best = Some((key, pos, dom));
 			}
 		}
 		best.map(|(_, p, d)| (p, d))
+	}
+
+	/// Whether the connections can still balance between the colors of a
+	/// chessboard. Every complete connection joins a black cell to a white
+	/// one, so the connection ends on black cells, less those on white ones,
+	/// equals the stubs on black cells less those on white ones. The stubs
+	/// are limited by the budget, so the pieces still to place have to be
+	/// shared out between the colors to fit.
+	fn colors_balance(&self) -> bool {
+		let grid = &self.grid;
+		let conn = grid.conns();
+		let filled = grid.filled();
+		let ends_by_color = |set: u64| {
+			conn.iter()
+				.map(|c| (c & set).count_ones() as i32)
+				.sum::<i32>()
+		};
+		let balance = ends_by_color(BLACK) - ends_by_color(ALL & !BLACK);
+
+		// Dangling ends between filled cells, by the color of their cell.
+		let (n, s, e, w) = (
+			Dir::N.index(),
+			Dir::S.index(),
+			Dir::E.index(),
+			Dir::W.index(),
+		);
+		let n_pairs = filled & shift(filled, Dir::S);
+		let e_pairs = filled & shift(filled, Dir::W);
+		let stub_ends = (n_pairs & conn[n] & !shift(conn[s], Dir::S))
+			| shift(n_pairs & !conn[n] & shift(conn[s], Dir::S), Dir::N);
+		let stub_ends_e = (e_pairs & conn[e] & !shift(conn[w], Dir::W))
+			| shift(e_pairs & !conn[e] & shift(conn[w], Dir::W), Dir::E);
+		let black_stubs =
+			((stub_ends & BLACK).count_ones() + (stub_ends_e & BLACK).count_ones()) as i32;
+		let white_stubs =
+			((stub_ends & !BLACK).count_ones() + (stub_ends_e & !BLACK).count_ones()) as i32;
+
+		// Final stubs + 2 * loops is exactly the cap, and loops never go away.
+		let most_stubs = self.cap(!self.apart) as i32 - 2 * self.loops as i32;
+		let lowest = 2 * black_stubs - most_stubs;
+		let highest = most_stubs - 2 * white_stubs;
+
+		// The connections the black cells still to fill could take between
+		// them, at least and at most, and the total still to place.
+		let mut by_degree = [0u32; 5];
+		for t in CellType::ALL {
+			by_degree[degree(t) as usize] += self.unplaced[t.index()] as u32;
+		}
+		let total: u32 = (1..5).map(|d| d as u32 * by_degree[d]).sum();
+		let empty_black = BLACK & ALL & !filled;
+		let n_black = empty_black.count_ones();
+		let (least, most) = black_degree_range(empty_black, n_black, by_degree);
+		let lo = balance - total as i32 + 2 * least as i32;
+		let hi = balance - total as i32 + 2 * most as i32;
+		// The balance moves in steps of two as pieces swap colors.
+		let mut start = lo.max(lowest);
+		if (start - lo) % 2 != 0 {
+			start += 1;
+		}
+		start <= hi.min(highest)
 	}
 
 	fn is_dead(&self, comp: u64) -> bool {
@@ -561,6 +660,7 @@ impl Search<'_> {
 		}
 		let picked = self.pick(frontier, remaining, &g);
 		self.ctl.nodes.fetch_add(1, Ordering::Relaxed);
+		self.run_nodes += 1;
 		let (pos, mut dom) = picked?;
 		self.order_values(pos, &mut dom, g.entry);
 		let rest = remaining & !pos.bit();
@@ -577,7 +677,10 @@ impl Search<'_> {
 
 	/// Prefer candidates completing connections, especially to
 	/// entry-connected cells. A heuristic only.
-	fn order_values(&self, pos: Pos, dom: &mut Dom, entry: u64) {
+	fn order_values(&mut self, pos: Pos, dom: &mut Dom, entry: u64) {
+		if let Some(rng) = self.rng.as_mut() {
+			rng.shuffle(&mut dom.items[..dom.len]);
+		}
 		let score = |c: &Cand| -> i32 {
 			c.dirs
 				.iter()
@@ -678,9 +781,7 @@ impl Search<'_> {
 			return false;
 		}
 		let g = Graphs::of(links, filled);
-		let cap = self.cap(g.joined);
-		let used = self.stubs + 2 * self.loops;
-		if used > cap || used + self.future_cost_bound(rest, &g, self.types_left()) > cap {
+		if self.slack(rest, &g, self.types_left()).is_none() || !self.colors_balance() {
 			return false;
 		}
 		let mut others = neighbors(pos.bit()) & filled & !comp;
@@ -709,6 +810,97 @@ impl Search<'_> {
 		}
 		rules::find_order(&layout, 0).ok().then_some(layout)
 	}
+}
+
+/// The share of the time which restarts may take.
+const RESTART_SHARE: f64 = 0.5;
+
+/// Nodes in the shortest restart.
+const RESTART_BASE: u64 = 2000;
+
+/// The Luby sequence (1, 1, 2, 1, 1, 2, 4, 1, …), a good schedule of run
+/// lengths when nothing is known about how long runs need.
+#[derive(Default)]
+struct Luby {
+	i: u64,
+}
+
+impl Luby {
+	fn next(&mut self) -> u64 {
+		self.i += 1;
+		let mut i = self.i;
+		loop {
+			// Find k with 2^k - 1 >= i.
+			let k = 64 - i.leading_zeros() as u64;
+			if i == (1 << k) - 1 {
+				return 1 << (k - 1);
+			}
+			i -= (1 << (k - 1)) - 1;
+		}
+	}
+}
+
+/// The black squares of a chessboard coloring, A1 included.
+const BLACK: u64 = {
+	let mut set = 0;
+	let mut i = 0;
+	while i < NCELLS {
+		let p = Pos::from_index(i);
+		if (p.col() + p.row()) % 2 == 1 {
+			set |= p.bit();
+		}
+		i += 1;
+	}
+	set
+};
+
+fn degree(t: CellType) -> u8 {
+	match t {
+		CellType::X => 4,
+		CellType::T => 3,
+		CellType::I | CellType::L => 2,
+		CellType::D => 1,
+	}
+}
+
+/// The fewest and most connections `n` of the pieces, counted by degree,
+/// could bring to the empty cells `cells`, where corners take at most two
+/// and other edge cells at most three. The most is found greedily, the
+/// tightest cells first, each taking the largest piece that fits; swapping
+/// pieces shows that's optimal.
+fn black_degree_range(cells: u64, n: u32, by_degree: [u32; 5]) -> (u32, u32) {
+	let take =
+		|mut left: [u32; 5], order: &mut dyn Iterator<Item = usize>, n: u32| -> Option<u32> {
+			let mut sum = 0;
+			let mut need = n;
+			for d in order {
+				let k = left[d].min(need);
+				sum += k * d as u32;
+				left[d] -= k;
+				need -= k;
+			}
+			(need == 0).then_some(sum)
+		};
+	let least = take(by_degree, &mut (1..5), n).unwrap_or(0);
+	let unconstrained = take(by_degree, &mut (1..5).rev(), n).unwrap_or(4 * n);
+	let mut caps = [0u32; 5];
+	for p in iter_bits(cells) {
+		caps[p.allowed_dirs().len() as usize] += 1;
+	}
+	let mut left = by_degree;
+	let mut most = 0;
+	for (cap, &count) in caps.iter().enumerate().skip(2) {
+		for _ in 0..count {
+			match (1..=cap).rev().find(|&d| left[d] > 0) {
+				Some(d) => {
+					left[d] -= 1;
+					most += d as u32;
+				}
+				None => return (least, unconstrained),
+			}
+		}
+	}
+	(least, most)
 }
 
 fn unsat(note: &str) -> SearchResult {
@@ -771,8 +963,12 @@ pub fn search(grid: &Grid, limits: Limits) -> SearchResult {
 		stubs,
 		loops,
 		mir_x,
+		apart: false,
 		ctl: &ctl,
 		exhausted: true,
+		rng: None,
+		run_nodes: 0,
+		run_limit: u64::MAX,
 	};
 
 	if stubs + 2 * loops > s.cap(g.joined) {
@@ -794,12 +990,65 @@ pub fn search(grid: &Grid, limits: Limits) -> SearchResult {
 	}
 
 	let remaining = ALL & !s.grid.filled();
-	let (found, exhausted) = if limits.workers <= 1 || remaining == 0 {
-		let found = s.recurse(remaining, g);
-		(found, s.exhausted)
+	let mut found = None;
+	let mut exhausted = true;
+	// Layouts where the entries join, then (unless they already have) those
+	// where they don't.
+	let mut futures: Vec<bool> = if g.joined {
+		vec![false]
 	} else {
-		run_parallel(&mut s, remaining, g, limits.workers)
+		vec![false, true]
 	};
+
+	// Short runs breaking ties at random find most solutions far sooner
+	// than one long run, which can get lost in a hopeless corner. A run
+	// which finishes inside its limit has covered everything, so proves
+	// there's nothing there.
+	let restarts_until = start + limits.time.mul_f64(RESTART_SHARE);
+	let mut rng = fastrand::Rng::with_seed(0x5eed);
+	let mut luby = Luby::default();
+	while found.is_none()
+		&& !futures.is_empty()
+		&& remaining != 0
+		&& Instant::now() < restarts_until
+	{
+		let limit = RESTART_BASE * luby.next();
+		let mut proven = Vec::new();
+		for &apart in &futures {
+			s.apart = apart;
+			s.rng = Some(rng.fork());
+			s.run_nodes = 0;
+			s.run_limit = limit;
+			s.exhausted = true;
+			found = s.recurse(remaining, g);
+			if found.is_some() {
+				break;
+			}
+			if s.exhausted {
+				proven.push(apart);
+			}
+		}
+		futures.retain(|f| !proven.contains(f));
+	}
+	s.rng = None;
+	s.run_limit = u64::MAX;
+	s.exhausted = true;
+
+	for &apart in &futures {
+		if found.is_some() {
+			break;
+		}
+		s.apart = apart;
+		(found, exhausted) = if limits.workers <= 1 || remaining == 0 {
+			let found = s.recurse(remaining, g);
+			(found, s.exhausted)
+		} else {
+			run_parallel(&mut s, remaining, g, limits.workers)
+		};
+		if found.is_some() || !exhausted {
+			break;
+		}
+	}
 	let nodes = ctl.nodes.load(Ordering::Relaxed);
 	let elapsed = ctl.start.elapsed();
 	let (outcome, note) = match found {
@@ -891,6 +1140,26 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn luby() {
+		let mut l = Luby::default();
+		let got: Vec<u64> = (0..15).map(|_| l.next()).collect();
+		assert_eq!(got, [1, 1, 2, 1, 1, 2, 4, 1, 1, 2, 1, 1, 2, 4, 8]);
+	}
+
+	#[test]
+	fn black_squares() {
+		assert_eq!(BLACK.count_ones(), 23);
+		assert!(BLACK & Pos::new(0, 1).bit() != 0);
+	}
+
+	#[test]
+	fn degree_range() {
+		// Two corners and an interior cell, with one of each degree left.
+		let cells = Pos::new(0, 1).bit() | Pos::new(4, 1).bit() | Pos::new(2, 5).bit();
+		assert_eq!(black_degree_range(cells, 3, [0, 1, 1, 1, 1]), (6, 7));
+	}
+
+	#[test]
 	fn profile_codes_round_trip() {
 		for code in 0..PROFILE_CODES as u16 {
 			let p = Profile::decode(code);
@@ -909,13 +1178,14 @@ mod tests {
 		let pos = Pos::new(2, 5);
 		let all = 0b11111;
 		assert_eq!(
-			tables().min_cost[min_cost_index(pos.allowed_dirs(), all, p.code())],
+			tables().min_cost[min_cost_index(false, pos.allowed_dirs(), all, p.code())],
 			0
 		);
 		// Only X left: three new stubs pointing at empty cells don't count,
 		// so still nothing.
 		assert_eq!(
-			tables().min_cost[min_cost_index(pos.allowed_dirs(), CellType::X.bit(), p.code())],
+			tables().min_cost
+				[min_cost_index(false, pos.allowed_dirs(), CellType::X.bit(), p.code())],
 			0
 		);
 	}
