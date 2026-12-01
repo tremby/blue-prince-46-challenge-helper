@@ -4,8 +4,9 @@
 use crate::geom::{Dirs, Pos};
 use crate::pieces::PieceId;
 use crate::rules::{Elevator, Player};
-use crate::state::{Pickup, State, StepSource};
+use crate::state::{Pickup, Resources, State, StepSource};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {
@@ -15,6 +16,9 @@ struct SaveFile {
 	/// Steps picked up, in order.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pickups: Vec<SavedPickup>,
+	/// Resource counts by name.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	resources: BTreeMap<String, i32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -86,6 +90,12 @@ pub fn to_json(state: &State) -> String {
 				steps: p.steps,
 			})
 			.collect(),
+		resources: Resources::NAMES
+			.iter()
+			.zip(state.resources.counts)
+			.filter(|&(_, n)| n != 0)
+			.map(|(name, n)| (name.to_string(), n))
+			.collect(),
 	};
 	serde_json::to_string_pretty(&file).unwrap()
 }
@@ -130,6 +140,10 @@ pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
 			})
 		})
 		.collect::<Result<Vec<_>, String>>()?;
+	let mut resources = Resources::default();
+	for (name, &n) in &file.resources {
+		resources.counts[Resources::index(name)?] = n;
+	}
 	let mut fresh = State::new();
 	fresh.load_placements(&placements)?;
 	state.batch(|s| {
@@ -139,6 +153,7 @@ pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
 			s.player = pl;
 		}
 		s.pickups = pickups;
+		s.resources = resources;
 		// Files saved before rot's open sides were recorded, or with rot not
 		// placed.
 		if s.player.rot.is_empty() || !s.grid.has(crate::pieces::ROT) {

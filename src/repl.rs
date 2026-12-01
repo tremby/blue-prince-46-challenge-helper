@@ -10,7 +10,7 @@ use crate::render::{self, RESET};
 use crate::rules::{self, Elevator, Hop, Route};
 use crate::save;
 use crate::search::{self, Limits, Outcome};
-use crate::state::{State, StepSource};
+use crate::state::{Resources, State, StepSource};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -47,6 +47,11 @@ Commands (short forms in brackets):
                            up automatically on first walking into it: as
                            many steps as there are filled cells.
   pickups                  List the steps picked up.
+  res [<resource> <n | +n | -n> ...]
+                           Show, set, or adjust resource counts (dice, coins,
+                           gems, keys, stars), as in 'res gems 5 keys +1'.
+                           They help weigh choices, but never rule anything
+                           out.
   rot [L]                  Show or correct the sides rot can be walked into
                            through: an L like NE, or one side if the other
                            isn't known. Walking out of rot changes them; when
@@ -130,6 +135,8 @@ const COMMANDS: &[(&str, Command)] = &[
 	("rot", Repl::cmd_rot),
 	("pickup", Repl::cmd_pickup),
 	("pickups", Repl::cmd_pickups),
+	("res", Repl::cmd_res),
+	("resources", Repl::cmd_res),
 	("check", Repl::cmd_check),
 	("c", Repl::cmd_check),
 	("hints", Repl::cmd_hints),
@@ -615,6 +622,7 @@ impl Repl {
 	fn cmd_show(&mut self, _: &[String], out: Out) -> CmdResult {
 		self.show_grid(&self.state.grid, out);
 		let _ = writeln!(out, "{}", self.player_str());
+		let _ = writeln!(out, "{}", self.resources_str());
 		Ok(())
 	}
 
@@ -906,6 +914,40 @@ impl Repl {
 		Ok(())
 	}
 
+	/// Resource counts, as words.
+	fn resources_str(&self) -> String {
+		let parts: Vec<String> = Resources::NAMES
+			.iter()
+			.zip(self.state.resources.counts)
+			.map(|(name, n)| format!("{name} {n}"))
+			.collect();
+		format!("Resources: {}.", parts.join(", "))
+	}
+
+	fn cmd_res(&mut self, args: &[String], out: Out) -> CmdResult {
+		if !args.len().is_multiple_of(2) {
+			return Err("Usage: res [<resource> <n | +n | -n> ...]".into());
+		}
+		let mut r = self.state.resources;
+		for pair in args.chunks(2) {
+			let i = Resources::index(&pair[0])?;
+			let n: i32 = pair[1]
+				.parse()
+				.map_err(|_| format!("Not a number: {:?}", pair[1]))?;
+			let count = if pair[1].starts_with(['+', '-']) {
+				r.counts[i] + n
+			} else {
+				n
+			};
+			r.counts[i] = count.max(0);
+		}
+		if !args.is_empty() {
+			self.state.set_resources(r);
+		}
+		let _ = writeln!(out, "{}", self.resources_str());
+		Ok(())
+	}
+
 	fn cmd_pickups(&mut self, _: &[String], out: Out) -> CmdResult {
 		if self.state.pickups.is_empty() {
 			let _ = writeln!(out, "No steps picked up yet.");
@@ -1192,6 +1234,9 @@ impl Repl {
 						Pos::all().map(|p| p.to_string()).collect()
 					}
 					"elevator" if args.is_empty() => vec!["up".into(), "down".into()],
+					"res" | "resources" if args.len().is_multiple_of(2) => {
+						Resources::NAMES.map(String::from).to_vec()
+					}
 					"pickup" if args.is_empty() => StepSource::ALL
 						.iter()
 						.map(|x| x.name().to_string())

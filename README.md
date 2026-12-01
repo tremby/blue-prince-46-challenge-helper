@@ -134,6 +134,10 @@ places, since the other side is random.
   `pan`, `obs`, `lok`, `mir`, or `other`; or from `spr`, if its bonus wasn't picked up
   automatically.
   `pickups` lists them.
+- `res [<resource> <n | +n | -n> ...]` – show, set, or adjust resource counts (dice, coins, gems,
+  keys, and stars), as in `res gems 5 keys +1`.
+  They're only updated by you, so may be out of date; they'll help weigh choices, but never rule
+  anything out.
 - `rot [L]` – show or correct the sides `rot` can be walked into through: an L like `NE`, or one
   side if the other isn't known.
 - `dist <cell>` – the cheapest walk there, and graph distances from C1 and B8.
@@ -149,7 +153,7 @@ places, since the other side is random.
   Necessary conditions only, not a proof.
 - `verify [nodes] [seconds] [threads]` and `apply` – see below.
 - `save <file>`, `load <file>` – JSON, including order, sources, the player, `rot`'s open sides,
-  and the steps picked up.
+  the steps picked up, and resource counts.
   Older files without sources load in a legal order if there is one.
 - `help` lists everything.
 

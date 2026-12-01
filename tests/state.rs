@@ -326,3 +326,19 @@ fn plan_detours_by_spr() {
 	}
 	assert_eq!(s.player, plan.final_player);
 }
+
+#[test]
+fn resources_set_undone_and_saved() {
+	let mut s = State::new();
+	let mut r = s.resources;
+	r.counts[pipes::state::Resources::index("gems").unwrap()] = 5;
+	s.set_resources(r);
+	assert_eq!(s.resources.get("gems"), 5);
+	let mut t = State::new();
+	pipes::save::load_json(&mut t, &pipes::save::to_json(&s)).unwrap();
+	assert_eq!(t.resources, s.resources);
+	s.undo().unwrap();
+	assert_eq!(s.resources.get("gems"), 0);
+	assert_eq!(pipes::state::Resources::index("die"), Ok(0));
+	assert_eq!(pipes::state::Resources::index("key"), Ok(3));
+}

@@ -14,6 +14,39 @@ struct Snapshot {
 	order: Vec<Pos>,
 	player: Player,
 	pickups: Vec<Pickup>,
+	resources: Resources,
+}
+
+/// Counts of resources, as the player last said. They help weigh choices,
+/// but never rule anything out, since they may be out of date.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Resources {
+	pub counts: [i32; 5],
+}
+
+impl Resources {
+	pub const NAMES: [&str; 5] = ["dice", "coins", "gems", "keys", "stars"];
+
+	pub fn index(name: &str) -> Result<usize, String> {
+		let key = name.to_ascii_lowercase();
+		Resources::NAMES
+			.iter()
+			.position(|n| {
+				*n == key
+					|| n.strip_suffix('s') == Some(key.as_str())
+					|| (*n == "dice" && key == "die")
+			})
+			.ok_or_else(|| {
+				format!(
+					"Unknown resource {name:?}; one of {}.",
+					Resources::NAMES.join(", ")
+				)
+			})
+	}
+
+	pub fn get(&self, name: &str) -> i32 {
+		self.counts[Resources::index(name).unwrap()]
+	}
 }
 
 /// Where steps were picked up from. spr's bonus is recorded automatically;
@@ -83,6 +116,7 @@ pub struct State {
 	pub player: Player,
 	/// Steps picked up, in order.
 	pub pickups: Vec<Pickup>,
+	pub resources: Resources,
 	history: Vec<Snapshot>,
 	batch_depth: usize,
 	batch_before: Option<Snapshot>,
@@ -111,6 +145,7 @@ impl State {
 			order: Vec::new(),
 			player: Player::default(),
 			pickups: Vec::new(),
+			resources: Resources::default(),
 			history: Vec::new(),
 			batch_depth: 0,
 			batch_before: None,
@@ -124,6 +159,7 @@ impl State {
 			order: self.order.clone(),
 			player: self.player,
 			pickups: self.pickups.clone(),
+			resources: self.resources,
 		}
 	}
 
@@ -132,6 +168,7 @@ impl State {
 		self.order = s.order;
 		self.player = s.player;
 		self.pickups = s.pickups;
+		self.resources = s.resources;
 	}
 
 	/// Run `f` as a single undo step. Nothing is recorded if nothing changed;
@@ -239,6 +276,14 @@ impl State {
 			s.place(st.pos, st.dirs, st.occ.piece().unwrap(), Some(st.source))?;
 			Ok(())
 		})
+	}
+
+	/// Set resource counts, as one undo step.
+	pub fn set_resources(&mut self, resources: Resources) {
+		let _ = self.batch(|s| {
+			s.resources = resources;
+			Ok(())
+		});
 	}
 
 	/// Record steps picked up. Recording spr's bonus by hand (if it wasn't
