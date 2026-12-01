@@ -1,11 +1,12 @@
 """Record the Python version's answers on random partial grids, for the Rust
 port to be checked against (see tests/crosscheck.rs).
 
-Run from the repository root:
+Needs a checkout of the Python version (see the readme), given by the
+PIPES_PYTHON environment variable:
 
-    python3 rust/crosscheck/gen.py [cases] [seed] [verify seconds]
+    PIPES_PYTHON=../pipes-python python3 crosscheck/gen.py [cases] [seed] [verify seconds]
 
-Writes rust/tests/crosscheck.json.
+Writes tests/crosscheck.json.
 """
 import json
 import os
@@ -13,8 +14,8 @@ import random
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, ROOT)
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.environ['PIPES_PYTHON'])
 
 from pipes_core import (  # noqa: E402
     PIECES, POOL_PIECES, DIRS, OPPOSITE, all_cells, allowed_dirs, cell_str, neighbor,
@@ -190,7 +191,7 @@ def main():
         v = cases[-1].get('verify', {})
         print(f"{i + 1}/{n_cases}: {len(cases[-1]['placed'])} placed (neat {cases[-1]['neat']}), verify {v.get('result')} "
               f"in {v.get('seconds')} s", file=sys.stderr)
-    path = os.path.join(ROOT, 'rust', 'tests', 'crosscheck.json')
+    path = os.path.join(HERE, 'tests', 'crosscheck.json')
     with open(path, 'w') as f:
         # One case per line.
         f.write('[\n' + ',\n'.join(json.dumps(c, separators=(',', ':')) for c in cases) + '\n]\n')

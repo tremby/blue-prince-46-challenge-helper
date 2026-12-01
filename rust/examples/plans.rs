@@ -1,5 +1,6 @@
 //! Write solutions with plans, from random points of random play, as JSON
-//! lines for crosscheck/check_plans.py to replay through the Python version.
+//! lines for crosscheck/check_plans.py to replay through the Python version
+//! (see the readme).
 //!
 //!     cargo run --release --example plans [count] > plans.jsonl
 

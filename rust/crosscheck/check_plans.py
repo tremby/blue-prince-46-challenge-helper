@@ -6,14 +6,16 @@ Between equally cheap routes, the Rust port takes one leaving the elevator up
 (which is never worse), where the Python version takes whichever it found
 first. After such a tie, the Python player's elevator is set to match.
 
-    cargo run --release --example plans 40 | python3 crosscheck/check_plans.py
+Needs a checkout of the Python version (see the readme), given by the
+PIPES_PYTHON environment variable:
+
+    cargo run --release --example plans 40 | PIPES_PYTHON=../pipes-python python3 crosscheck/check_plans.py
 """
 import json
 import os
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, ROOT)
+sys.path.insert(0, os.environ['PIPES_PYTHON'])
 
 from pipes_core import parse_cell, parse_dirs  # noqa: E402
 from pipes_state import PuzzleState  # noqa: E402

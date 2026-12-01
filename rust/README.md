@@ -1,6 +1,8 @@
-# Pipes puzzle solver (Rust)
+# Pipes puzzle solver
 
-A port of the Python version in the parent directory, which it is to replace.
+An interactive solver for a 5×9 grid-filling puzzle.
+It started as a Python program; this is its Rust replacement.
+The Python version is in the history, up to the patch "Add the command line, and a readme".
 
 ## Run it
 
@@ -8,12 +10,15 @@ A port of the Python version in the parent directory, which it is to replace.
 cargo run --release
 ```
 
-Tests: `cargo test` (about 20 seconds, most of it the cross-check against the Python version).
+Tests: `cargo test` (about 20 seconds, most of it the cross-check against answers recorded from the
+Python version).
 
-Line editing, history (in `~/.pipes_solver_history`), and Tab completion work as in the Python
-version.
+Line editing, history (in `~/.pipes_solver_history`), and Tab completion work out of the box.
 Completion looks at what's already been typed for each command and at the live grid, and offers
 only what could succeed.
+For `place`, that's empty cells something reachable points at, unplaced pieces, direction words,
+and `from` (followed by the reachable cells pointing at the target);
+for `clear`, only what's on the board.
 
 ## Files
 
@@ -32,41 +37,149 @@ only what could succeed.
   where among interchangeable ones.
 - `src/checks.rs` – the status checks behind `check`, and the advice behind `hints`.
 - `src/render.rs` – drawing the grid.
-- `src/save.rs` – the save format, the same JSON as the Python version's.
+- `src/save.rs` – the save format.
 - `src/repl.rs`, `src/main.rs` – the command line.
-- `tests/` – tests, including `crosscheck.rs`, which compares answers against those recorded from
-  the Python version.
-- `crosscheck/` – scripts which record the Python version's answers, and replay plans made here
-  through it, plus a corpus of grids for timing.
+- `tests/` – tests, including `crosscheck.rs`, which compares answers with those recorded from the
+  Python version.
+- `crosscheck/` – scripts which recorded the Python version's answers and replayed plans made here
+  through it (see below), plus a corpus of grids for timing.
 - `examples/` – `bench` times feasibility checks during simulated play; `plans` writes plans for
   `crosscheck/check_plans.py`; `probe` searches one grid (from the start, given none).
 
-## Commands
+## The piece registry
 
-The same as the Python version's; `help` lists them.
-Differences:
+Each of the 45 cells is a named piece with a three-letter short code and a long alias
+(`gar` / `garage`); `place` and `clear` accept either, case-insensitively.
+Roles are fixed (`ent` at C1, `fou` at B8, and `ant` at C9), constrained, and free;
+roles only affect how pieces are drawn.
+Which pieces have rules is in `src/rules.rs` and `src/pieces.rs`.
+A test checks the roster still has 1 X, 8 T, 7 I, 12 L, and 14 D pool pieces.
 
-- Directions are shown as letters in N, E, S, W order (`NES`), rather than as sorted lists.
-- Between equally cheap routes, the one leaving the elevator up is taken, since that's never worse;
-  the Python version took whichever it found first.
-- `verify [nodes] [seconds] [threads]` has no node limit by default, and uses threads, not
-  processes.
-  Its time limit is shared by every thread, and it reports UNSAT only once the whole search space
-  has been covered.
+## Placing pieces
 
-## How the search works
+The grid grows outwards from the entries (`ent` and `fou`).
+A piece goes in an empty cell, placed from a reachable neighbour with a connection pointing at that
+cell, and must connect back to it.
+It may complete connections to other neighbours too, reachable or not.
+The player starts in `ent` with 60 steps and the elevator up, and must be standing in the source
+cell to place from it, so `place` walks there first by the cheapest route (fast travel included),
+spending steps.
+Placing costs nothing.
 
-As in the Python version, it searches layouts rather than orders, placing placeholders by type for
-pieces without hard rules, and checks a legal order exists once the grid is full.
-The pruning is the Python version's (the connection budget and the lower bound on what's still to
-come, hopeless order rules, dead regions, and type counts), plus:
+```
+place C2 NS gal
+place C8 rm8 from B8
+```
 
-- **Joined or apart.**
-  Unless the entries are already joined, layouts in which they join and those in which they never
-  do are searched separately, the first first.
-  Once joined, the cap on stubs + 2 * loops is 1, so nearly every move is forced; while they must
-  stay apart, no cell may connect to both graphs.
-  Searching both at once wasted a lot of time among hopeless layouts which keep the entries apart.
+The cell, directions, piece, and `from <cell>` can come in any order: each argument is recognized
+by what it looks like (cell references are exactly two characters, piece names never are, and
+directions are `N`, `S`, `E`, and `W`, alone or combined as in `NE` or `N,E`).
+Leave out `from` and the source is the cell you're standing in, if that works, or else the
+cheapest one to walk to.
+Leave out the directions and they're inferred: among orientations that could be placed legally
+right now, the one matching the most neighbouring connections; on a tie you're asked to choose.
+Directions are shown as letters in N, E, S, W order, as in `NES`.
+
+Rules checked at placement time, with reasons given if a placement is refused:
+
+- position rules: `rm8` in row 8; `gar` in A4–A8; `mir` off the edges; `boi` not in rows 1 or 9;
+- `gar` points right or down;
+- `rm8` can only be placed once `gal` is in the grid, and its other connection must be to the
+  right of the way you walked in;
+- `lok`, `pmp`, and `sau` can only be placed once `pol` is in the grid;
+- `boi`'s connection immediately counter-clockwise of its gap can't be the one placed from;
+- `mir` is a dead end until it's accessed via dangling connections pointing at its opposite side
+  and at one other side, from reachable cells; from then on it acts as an X, including its fourth
+  side being something to place from.
+
+`clear` returns pieces to the pool, but only if every later placement could still have been made
+without them (possibly from a different source); otherwise it names the cells which would be
+stranded.
+It doesn't refund steps.
+`undo` reverts the last command, including position, steps, and the elevator.
+
+### Steps and walking
+
+Walking a complete connection costs a step.
+Fast travel: `fou` to `ent` costs 4, needs the elevator up, and leaves it down; `ent` to `fou`
+costs 3 and leaves it up.
+With `gar` and `uti` both placed: `gar` to or from `ent` costs 3; `gar` to `fou` costs 4 and leaves
+the elevator up; `fou` to `gar` costs 5, needs it up, and leaves it down.
+
+Routes avoid walking into `bal` (each entry is counted as 30 steps when choosing a route, though
+only real steps are spent), and entries into `bal` are counted separately.
+Between equally cheap routes, the one leaving the elevator up is taken, since that's never worse.
+
+- `steps [n | +n | -n]` – show, set, or adjust the step count (other things can add steps).
+- `goto <cell>` – walk somewhere.
+- `at <cell>` – say where you are, without spending anything.
+- `elevator [up | down]` – show or set the elevator.
+- `dist <cell>` – the cheapest walk there, and graph distances from C1 and B8.
+
+### Other commands
+
+- `show`, `status`, `pieces [filters]`, `info <cell>` – look at things.
+- `options <cell>` – every type and orientation still possible in an empty cell, given the pool.
+- `check` – progress, the connection budget, rule pieces still to place and how much room they
+  have, and the soft preferences so far.
+- `hints` – quick local advice: what could fully match each cell with something pointing at it,
+  and which constrained pieces are running out of room.
+  Necessary conditions only, not a proof.
+- `verify [nodes] [seconds] [threads]` and `apply` – see below.
+- `save <file>`, `load <file>` – JSON, including order, sources, and the player.
+  Older files without sources load in a legal order if there is one.
+- `help` lists everything.
+
+## `verify` and `apply`
+
+`verify` searches for a way to complete the current grid (defaults: no node limit, 60 seconds, and
+a thread per CPU, all sharing the time limit).
+It reports SAT with a plan, UNSAT if there's provably no completion, or UNKNOWN if the budget ran
+out first.
+
+The plan lists each placement in order, with the cell to place it from, the walk to get there, and
+the steps left afterwards, flagged with `!` below 1.
+Plans projecting below 1 are shown, not rejected, since steps can be added along the way.
+If the plan relies on `mir` activated as an X, it says so; the step counts don't include walking
+into `mir` from its two other sides to activate it.
+`apply` commits the plan as one undoable step; any change to the grid in between invalidates it.
+
+### How the search works
+
+It searches layouts, not orders.
+At each node it fills one cell on the frontier (an empty cell some entry-reachable cell points
+at), choosing the cell with the fewest viable candidates.
+When the grid is full, it checks a legal placement order exists, with a greedy pass that places
+anything legal until stuck.
+That's complete, because placing a cell never makes another unplaceable: every rule only gets
+easier to satisfy as the grid fills up.
+
+Only pieces with a hard rule of their own keep their identity during the search
+(`rm8`, `gal`, `gar`, `pol`, `lok`, `pmp`, `sau`, `mir`, and `boi`).
+Every other piece is interchangeable with others of its type as far as hard rules go, so the
+search places a placeholder ("some D") and the planner decides identities afterwards (see
+"Planning").
+
+Pruning, roughly in order of importance:
+
+- **Connection budget.**
+  The 45 cells have 89 connection ends between them (92 with `mir` activated as an X).
+  With E complete connections, S stubs (dangling ends), L loops, and k graphs (1 or 2):
+  S = ends − 2E and L = E − 45 + k, so S + 2L = 2k − 1 exactly (2k + 2 with `mir` as an X).
+  Stubs and loops only ever increase as cells are added, so a branch dies as soon as S + 2L
+  exceeds the cap.
+  Once the entries join, k = 1 and the cap is 1: the finished grid is a tree with one stub.
+- **A lower bound on what's still to come.**
+  Each empty cell next to filled cells has some neighbours pointing at it and some not; the
+  cheapest piece still available leaves at least some mismatches (stubs), or loops.
+  Those costs are counted against filled neighbours only, so they add up to a lower bound on what
+  the rest of the grid must add.
+  Candidates costing more than their cell's minimum plus the remaining slack are dropped before
+  choosing which cell to branch on, which turns most choices into forced moves.
+- **Order rules already hopeless,** e.g. `rm8` whose only valid source side leads to a region
+  with no entry and nothing left open, or `gal` only reachable through `rm8`.
+  Once the entries are joined (and so the grid is a tree), `rm8` and `boi` must also suit the
+  side they join through.
 - **Chessboard balance.**
   Colour the grid like a chessboard: every complete connection joins a black cell and a white one,
   so the connection ends on black cells, less those on white ones, equal the stubs on black cells
@@ -74,15 +187,28 @@ come, hopeless order rules, dead regions, and type counts), plus:
   The stubs are limited by the budget, so the pieces still to place have to be shared out between
   the colours to fit.
   All three fixed cells are black.
-- **Restarts.**
-  The search starts with a series of short runs (the Luby sequence, from 2,000 nodes) which break
-  ties at random, using up to half the time; most solutions turn up there far sooner than in one
-  long run, which can get lost in a hopeless corner.
-  Then a complete run takes the rest of the time.
-  A run which finishes inside its limit has covered everything, so it still proves there's nothing
-  there.
+- **Dead regions and type counts.**
+  A connected region with no entry and nothing left open is dead; so is a type with more pieces
+  left than cells which could hold it.
 
-The mir-as-X pass is gone: activating `mir` never makes the puzzle easier.
+Unless the entries are already joined, layouts in which they join and those in which they never
+do are searched separately, the first first.
+Once joined, the cap is 1, so nearly every move is forced; while they must stay apart, no cell may
+connect to both graphs.
+
+The search starts with a series of short runs (the Luby sequence, from 2,000 nodes) which break
+ties at random, using up to half the time; most solutions turn up there far sooner than in one
+long run, which can get lost in a hopeless corner.
+Then a complete run takes the rest of the time.
+A run which finishes inside its limit has covered everything, so it still proves there's nothing
+there.
+With several threads, the complete run's first choices are shared out between them.
+
+The split, the balance check, and the restarts only help together; the commit adding them has the
+measurements.
+
+`mir` is searched as a plain D: activating it never makes the puzzle easier, since it costs
+connections and makes loops.
 A grid where it's already activated is searched with it as an X.
 
 From the empty grid, `verify` takes well under a tenth of a second, plan included
@@ -99,6 +225,40 @@ on, every check is decided, nearly all within a tenth of a second.
 Below 30 cells, 72 of 412 checks are still undecided after a second; given longer, few of those
 turn out solvable, so an undecided check most likely means an unsolvable grid.
 
-## Planning
+### Planning
 
-As in the Python version.
+The planner simulates the player: at each point it walks to the cheapest legal placement, prefers
+an L while `obs` is still to place (by up to 3 steps), and holds `mir` back until nothing else is
+possible.
+It makes 200 such plans, all but the first with random noise added to walking costs, and keeps the
+best by: least shortfall below 1 step, then fewest `bal` entries, then earliest `obs`, then most
+steps left.
+Plans are sensible, not optimal.
+
+Then it decides identities for the placeholders: `obs` then `lab` to the earliest L cells, `bal`
+to an I cell the plan never walks into (or the one entered least and latest), `uti` to the
+earliest D cell (opening `gar`'s fast travel sooner), `frz` to the D cell nearest `sau`, and any
+remaining piece of the right type to the rest.
+
+## Soft preferences
+
+Reported by `check`, and used by the planner and when choosing identities, but never enforced:
+
+- `obs` as early as possible (ideally one of the first), then `lab`;
+- `mir` as late as possible;
+- `bal` never entered (its far end dangling, or connected from elsewhere), or else entered once,
+  late;
+- `frz` near `sau`, or else late.
+
+## The cross-check
+
+`tests/crosscheck.json` holds the Python version's answers on 100 random partial grids, and
+`tests/crosscheck.rs` checks this version gives the same ones.
+The scripts which recorded them, and replayed plans made here through the Python state, need a
+checkout of the Python version; point `PIPES_PYTHON` at it:
+
+```
+git worktree add ../pipes-python "$(git log --format=%H -1 --grep='^Add the command line, and a readme')"
+PIPES_PYTHON=../pipes-python python3 crosscheck/gen.py
+cargo run --release --example plans 20 | PIPES_PYTHON=../pipes-python python3 crosscheck/check_plans.py
+```
