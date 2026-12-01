@@ -1,0 +1,134 @@
+//! Saving and loading the live state as JSON, in the same format as the
+//! Python version.
+
+use crate::geom::{Dirs, Pos};
+use crate::pieces::PieceId;
+use crate::rules::{Elevator, Player};
+use crate::state::State;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+struct SaveFile {
+	placed: Vec<Placement>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	player: Option<SavedPlayer>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Placement {
+	pos: String,
+	/// Direction letters, sorted alphabetically.
+	dirs: Vec<String>,
+	piece: String,
+	#[serde(default)]
+	from: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedPlayer {
+	pos: String,
+	steps: i32,
+	elevator: String,
+	#[serde(default)]
+	bal_entries: u32,
+}
+
+pub fn to_json(state: &State) -> String {
+	let placed = state
+		.order
+		.iter()
+		.map(|&p| {
+			let c = state.grid.get(p).unwrap();
+			let mut dirs: Vec<String> = c.dirs.iter().map(|d| d.letter().to_string()).collect();
+			dirs.sort();
+			Placement {
+				pos: p.to_string(),
+				dirs,
+				piece: c.occ.to_string(),
+				from: c.from.map(|f| f.to_string()),
+			}
+		})
+		.collect();
+	let pl = &state.player;
+	let file = SaveFile {
+		placed,
+		player: Some(SavedPlayer {
+			pos: pl.pos.to_string(),
+			steps: pl.steps,
+			elevator: pl.elevator.to_string(),
+			bal_entries: pl.bal_entries,
+		}),
+	};
+	serde_json::to_string_pretty(&file).unwrap()
+}
+
+/// Replace the state's grid (and player, if saved) with those in `json`,
+/// as one undo step. Files saved before placement order was recorded have
+/// no sources; their placements are put in a legal order if there is one.
+pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
+	let file: SaveFile = serde_json::from_str(json).map_err(|e| format!("Bad save file: {e}"))?;
+	let mut placements = Vec::new();
+	for p in &file.placed {
+		let dirs = Dirs::parse(&p.dirs.join(" "))?;
+		let from = p.from.as_deref().map(Pos::parse).transpose()?;
+		placements.push((Pos::parse(&p.pos)?, dirs, PieceId::resolve(&p.piece)?, from));
+	}
+	let player = match &file.player {
+		Some(pl) => Some(Player {
+			pos: Pos::parse(&pl.pos)?,
+			steps: pl.steps,
+			elevator: match pl.elevator.as_str() {
+				"up" => Elevator::Up,
+				"down" => Elevator::Down,
+				e => return Err(format!("Bad elevator state {e:?}.")),
+			},
+			bal_entries: pl.bal_entries,
+		}),
+		None => None,
+	};
+	let mut fresh = State::new();
+	fresh.load_placements(&placements)?;
+	state.batch(|s| {
+		s.grid = fresh.grid;
+		s.order = fresh.order;
+		if let Some(pl) = player {
+			s.player = pl;
+		}
+		Ok(())
+	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::pieces;
+
+	#[test]
+	fn round_trip() {
+		let mut s = State::new();
+		let c = |x: &str| Pos::parse(x).unwrap();
+		s.place(c("C2"), Dirs::parse("NS").unwrap(), pieces::GAL, None)
+			.unwrap();
+		s.place(c("C3"), Dirs::parse("SE").unwrap(), pieces::OBS, None)
+			.unwrap();
+		let json = to_json(&s);
+		assert!(json.contains("\"dirs\": [\n        \"E\",\n        \"S\"\n      ]"));
+		let mut t = State::new();
+		load_json(&mut t, &json).unwrap();
+		assert_eq!(t.order, s.order);
+		assert_eq!(t.player, s.player);
+		assert!(t.grid == s.grid);
+	}
+
+	#[test]
+	fn python_format_without_sources() {
+		let json = r#"{"placed": [
+			{"pos": "D3", "dirs": ["N", "W"], "piece": "lab"},
+			{"pos": "C3", "dirs": ["E", "S"], "piece": "obs"},
+			{"pos": "C2", "dirs": ["N", "S"], "piece": "gal"}]}"#;
+		let mut s = State::new();
+		load_json(&mut s, json).unwrap();
+		assert_eq!(s.order.len(), 3);
+		assert_eq!(s.player, Player::default());
+	}
+}
