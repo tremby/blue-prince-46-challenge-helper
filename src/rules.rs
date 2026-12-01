@@ -11,7 +11,7 @@
 //! hypothetical grids, and the search. Placeholder occupants have no rules
 //! of their own.
 
-use crate::geom::{ALL, CellType, Dir, Dirs, Pos, iter_bits, shift};
+use crate::geom::{ALL, CellType, Dir, Dirs, NCELLS, Pos, iter_bits, shift};
 use crate::grid::{Cell, ENT_POS, ENTRIES, FOU_POS, Grid, Occupant};
 use crate::pieces::{self, BAL, BOI, FOU, GAL, GAR, LOK, MIR, PMP, POL, PieceId, RM8, SAU, UTI};
 use std::cmp::Reverse;
@@ -509,6 +509,10 @@ pub struct Player {
 	pub steps: i32,
 	pub elevator: Elevator,
 	pub bal_entries: u32,
+	/// The sides rot can be walked into through, as far as known: its L, or
+	/// just the side it was placed from if the other is unknown. Empty if
+	/// rot isn't placed. Changed by walking out of rot (see [`Routes`]).
+	pub rot: Dirs,
 }
 
 impl Default for Player {
@@ -518,7 +522,21 @@ impl Default for Player {
 			steps: STARTING_STEPS,
 			elevator: Elevator::Up,
 			bal_entries: 0,
+			rot: Dirs::NONE,
 		}
+	}
+}
+
+/// The Ls rot can be left in after walking out through `exit`, the
+/// preferred one first: also open towards `entered`, the side the walk came
+/// in through, if that's next to `exit`, so the way back stays open.
+pub fn rot_exits(exit: Dir, entered: Option<Dir>) -> [Dirs; 2] {
+	let a = Dirs::of(&[exit, exit.cw()]);
+	let b = Dirs::of(&[exit, exit.ccw()]);
+	if entered == Some(exit.ccw()) {
+		[b, a]
+	} else {
+		[a, b]
 	}
 }
 
@@ -600,6 +618,8 @@ pub struct Route {
 	pub bal_entries: u32,
 	pub path: Vec<(Pos, Hop)>,
 	pub elevator: Elevator,
+	/// rot's open sides afterwards.
+	pub rot: Dirs,
 }
 
 #[derive(Clone, Copy)]
@@ -607,34 +627,43 @@ struct RouteNode {
 	weight: u32,
 	steps: u32,
 	bals: u32,
+	/// 1 if the walk left rot in its less preferred L; for breaking ties.
+	worse_rot: u8,
 	prev: Option<(usize, Hop)>,
 }
 
 /// Cheapest walks from one place to everywhere reachable, by (position,
-/// elevator) state.
+/// elevator, rot's open sides) state.
+///
+/// rot can only be walked into through an open side. Inside, the player
+/// can turn it freely, so they can leave (or place from) any side, leaving
+/// it open towards that side and one next to it.
 pub struct Routes {
-	nodes: [Option<RouteNode>; 90],
+	nodes: Vec<Option<RouteNode>>,
 	start: usize,
 }
 
-fn state_index(pos: Pos, elev: Elevator) -> usize {
-	pos.index() * 2 + elev as usize
+fn state_index(pos: Pos, elev: Elevator, rot: Dirs) -> usize {
+	(pos.index() * 2 + elev as usize) * 16 + rot.bits() as usize
 }
 
-fn state_of(i: usize) -> (Pos, Elevator) {
+fn state_of(i: usize) -> (Pos, Elevator, Dirs) {
+	let elev = if (i / 16).is_multiple_of(2) {
+		Elevator::Up
+	} else {
+		Elevator::Down
+	};
 	(
-		Pos::from_index(i / 2),
-		if i.is_multiple_of(2) {
-			Elevator::Up
-		} else {
-			Elevator::Down
-		},
+		Pos::from_index(i / 32),
+		elev,
+		Dirs::from_bits((i % 16) as u8),
 	)
 }
 
 impl Routes {
-	/// Cheapest walks from `start` with the elevator `elevator`.
-	pub fn new(grid: &Grid, reach: &Reach, start: Pos, elevator: Elevator) -> Routes {
+	/// Cheapest walks from `start` with the elevator `elevator` and rot open
+	/// on the sides `rot`.
+	pub fn new(grid: &Grid, reach: &Reach, start: Pos, elevator: Elevator, rot: Dirs) -> Routes {
 		let place = |p: PieceId| grid.find(p).filter(|&q| reach.contains(q));
 		let gar_links = grid.has(GAR) && grid.has(UTI);
 		let links: Vec<_> = FAST_TRAVEL
@@ -643,67 +672,90 @@ impl Routes {
 			.filter_map(|l| Some((place(l.from)?, place(l.to)?, l)))
 			.collect();
 		let bal = grid.find(BAL);
-		let mut nodes = [None; 90];
-		let s = state_index(start, elevator);
+		// rot is the only X, and may be a placeholder in a plan.
+		let rot_pos = grid
+			.iter()
+			.find(|(_, c)| c.dirs == Dirs::ALL)
+			.map(|(p, _)| p);
+		let mut nodes = vec![None; NCELLS * 2 * 16];
+		let s = state_index(start, elevator, rot);
 		nodes[s] = Some(RouteNode {
 			weight: 0,
 			steps: 0,
 			bals: 0,
+			worse_rot: 0,
 			prev: None,
 		});
 		let mut heap = BinaryHeap::new();
 		heap.push(Reverse((0u32, 0u32, 0u32, s)));
 		while let Some(Reverse((w, steps, bals, cur))) = heap.pop() {
-			if nodes[cur].unwrap().weight < w {
+			let here = nodes[cur].unwrap();
+			if here.weight < w {
 				continue;
 			}
-			let (pos, elev) = state_of(cur);
-			let mut relax = |nb: Pos, cost: u32, elev2: Elevator, how: Hop| {
-				let entering = bal == Some(nb);
-				let w2 = w + cost + if entering { BAL_ENTRY_WEIGHT } else { 0 };
-				let key = state_index(nb, elev2);
-				if nodes[key].is_none_or(|n: RouteNode| w2 < n.weight) {
-					let node = RouteNode {
-						weight: w2,
-						steps: steps + cost,
-						bals: bals + entering as u32,
-						prev: Some((cur, how)),
-					};
-					nodes[key] = Some(node);
-					heap.push(Reverse((w2, node.steps, node.bals, key)));
-				}
-			};
+			let (pos, elev, open) = state_of(cur);
+			let mut relax =
+				|nb: Pos, cost: u32, elev2: Elevator, open2: Dirs, worse: bool, how: Hop| {
+					let entering = bal == Some(nb);
+					let w2 = w + cost + if entering { BAL_ENTRY_WEIGHT } else { 0 };
+					let key = state_index(nb, elev2, open2);
+					if nodes[key].is_none_or(|n: RouteNode| w2 < n.weight) {
+						let node = RouteNode {
+							weight: w2,
+							steps: steps + cost,
+							bals: bals + entering as u32,
+							worse_rot: here.worse_rot | worse as u8,
+							prev: Some((cur, how)),
+						};
+						nodes[key] = Some(node);
+						heap.push(Reverse((w2, node.steps, node.bals, key)));
+					}
+				};
 			for nb in walk_neighbors(grid, pos, reach.active) {
-				if reach.contains(nb) {
-					relax(nb, 1, elev, Hop::Walk);
+				if !reach.contains(nb) {
+					continue;
+				}
+				if Some(nb) == rot_pos {
+					// Walking in: only through an open side.
+					if open.contains(nb.direction_to(pos).unwrap()) {
+						relax(nb, 1, elev, open, false, Hop::Walk);
+					}
+				} else if Some(pos) == rot_pos {
+					// Walking out: turn it to face the way out first.
+					let exit = pos.direction_to(nb).unwrap();
+					let entered = here.prev.and_then(|(p, _)| pos.direction_to(state_of(p).0));
+					let [best, other] = rot_exits(exit, entered);
+					relax(nb, 1, elev, best, false, Hop::Walk);
+					relax(nb, 1, elev, other, true, Hop::Walk);
+				} else {
+					relax(nb, 1, elev, open, false, Hop::Walk);
 				}
 			}
 			for &(a, b, l) in &links {
 				if a == pos && (!l.needs_up || elev == Elevator::Up) {
-					relax(b, l.cost, l.after.unwrap_or(elev), Hop::Fast);
+					relax(b, l.cost, l.after.unwrap_or(elev), open, false, Hop::Fast);
 				}
 			}
 		}
 		Routes { nodes, start: s }
 	}
 
-	/// The cheapest route to `dest`, over either elevator state; on a tie,
-	/// the one leaving the elevator up.
+	/// The best end state at `dest`: cheapest, then leaving the elevator up
+	/// (never worse), then leaving rot in its preferred L.
+	fn best_state(&self, dest: Pos) -> Option<(usize, RouteNode)> {
+		let first = state_index(dest, Elevator::Up, Dirs::NONE);
+		(first..first + 32)
+			.filter_map(|i| self.nodes[i].map(|n| (i, n)))
+			.min_by_key(|&(i, n)| (n.weight, state_of(i).1 == Elevator::Down, n.worse_rot))
+	}
+
+	/// The cheapest route to `dest`; on a tie, the one leaving the elevator
+	/// up, then the one leaving rot open the way the walk came.
 	pub fn to(&self, dest: Pos) -> Option<Route> {
-		let up = self.nodes[state_index(dest, Elevator::Up)].map(|n| (n, Elevator::Up));
-		let down = self.nodes[state_index(dest, Elevator::Down)].map(|n| (n, Elevator::Down));
-		let (node, elevator) = match (up, down) {
-			(Some(u), Some(d)) => {
-				if d.0.weight < u.0.weight {
-					d
-				} else {
-					u
-				}
-			}
-			(u, d) => u.or(d)?,
-		};
+		let (end, node) = self.best_state(dest)?;
+		let (_, elevator, rot) = state_of(end);
 		let mut path = Vec::new();
-		let mut cur = state_index(dest, elevator);
+		let mut cur = end;
 		loop {
 			let n = self.nodes[cur].unwrap();
 			match n.prev {
@@ -725,17 +777,20 @@ impl Routes {
 			bal_entries: node.bals,
 			path,
 			elevator,
+			rot,
 		})
 	}
 
 	/// The weight of the cheapest route to `dest`, without building it.
 	pub fn weight_to(&self, dest: Pos) -> Option<u32> {
-		let up = self.nodes[state_index(dest, Elevator::Up)].map(|n| n.weight);
-		let down = self.nodes[state_index(dest, Elevator::Down)].map(|n| n.weight);
-		match (up, down) {
-			(Some(u), Some(d)) => Some(u.min(d)),
-			(u, d) => u.or(d),
-		}
+		self.best_state(dest).map(|(_, n)| n.weight)
+	}
+
+	/// Every position some route reaches.
+	pub fn reachable(&self) -> u64 {
+		Pos::all()
+			.filter(|&p| self.best_state(p).is_some())
+			.fold(0, |acc, p| acc | p.bit())
 	}
 }
 
@@ -949,11 +1004,11 @@ mod tests {
 		let mut g = Grid::new();
 		g.set(c("C2"), Cell::new(d("NS"), Occupant::Piece(GAL)));
 		let r = reach(&g);
-		let routes = Routes::new(&g, &r, c("C2"), Elevator::Up);
+		let routes = Routes::new(&g, &r, c("C2"), Elevator::Up, Dirs::NONE);
 		let route = routes.to(c("B8")).unwrap();
 		assert_eq!(route.steps, 4);
 		assert_eq!(route.elevator, Elevator::Up);
-		let from_fou = Routes::new(&g, &r, c("B8"), Elevator::Down);
+		let from_fou = Routes::new(&g, &r, c("B8"), Elevator::Down, Dirs::NONE);
 		assert!(from_fou.to(c("C1")).is_none());
 	}
 }

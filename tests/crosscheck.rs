@@ -136,6 +136,7 @@ fn state_of(case: &Case) -> State {
 		steps: case.player.steps,
 		elevator: elevator(&case.player.elevator),
 		bal_entries: case.player.bal_entries,
+		rot: Dirs::ALL,
 	};
 	s
 }
@@ -198,7 +199,8 @@ fn rules_agree() {
 		}
 
 		for e in [Elevator::Up, Elevator::Down] {
-			let routes = Routes::new(&s.grid, &r, s.player.pos, e);
+			// The Python version had rot open on every side.
+			let routes = Routes::new(&s.grid, &r, s.player.pos, e, Dirs::ALL);
 			for rec in case
 				.routes
 				.iter()

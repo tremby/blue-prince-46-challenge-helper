@@ -93,7 +93,7 @@ fn simulate(
 	let mut steps = Vec::with_capacity(todo.count_ones() as usize);
 	while todo != 0 {
 		let reach = rules::reach(&grid);
-		let routes = Routes::new(&grid, &reach, player.pos, player.elevator);
+		let routes = Routes::new(&grid, &reach, player.pos, player.elevator, player.rot);
 		let mut best: Option<((bool, f64, usize), Pos, Pos)> = None;
 		for pos in iter_bits(todo) {
 			let cell = layout.get(pos).unwrap();
@@ -121,6 +121,7 @@ fn simulate(
 		let route = routes.to(src).unwrap();
 		player.pos = src;
 		player.elevator = route.elevator;
+		player.rot = route.rot;
 		player.steps -= route.steps as i32;
 		player.bal_entries += route.bal_entries;
 		let cell = *layout.get(pos).unwrap();
@@ -132,6 +133,11 @@ fn simulate(
 			},
 		);
 		todo &= !pos.bit();
+		if cell.dirs.cell_type() == Some(CellType::X) {
+			// rot, the only X: its L faces the source, and the other side
+			// isn't known until it's offered.
+			player.rot = Dirs::of(&[pos.direction_to(src).unwrap()]);
+		}
 		if cell.occ.is(OBS) || cell.occ == Occupant::Any(CellType::L) {
 			obs_done = true;
 		}
@@ -147,6 +153,28 @@ fn simulate(
 		});
 	}
 	Some((steps, player))
+}
+
+/// Up to `count` plans, the first without noise and the rest with. Some
+/// may get stuck (if rot ends up closed towards where it's needed), and are
+/// left out.
+fn plans<'a>(
+	grid: &'a Grid,
+	player: Player,
+	layout: &'a Grid,
+	todo: u64,
+	rng: &'a mut fastrand::Rng,
+	count: usize,
+) -> impl Iterator<Item = Sim> + 'a {
+	(0..count).filter_map(move |i| {
+		let amount = [1.0, 2.0, 4.0, 8.0][rng.usize(..4)];
+		let noise = if i == 0 {
+			None
+		} else {
+			Some((&mut *rng, amount))
+		};
+		simulate(grid, player, layout, todo, noise)
+	})
 }
 
 /// How many times the plan's walks enter `pos`, and the first step at which
@@ -231,8 +259,10 @@ pub fn make_plan(
 	};
 	let unused = |layout: &Grid, p: PieceId| !grid.has(p) && !layout.has(p);
 
+	let mut rng = fastrand::Rng::with_seed(seed);
+
 	// First pass: plan with placeholders, to decide where uti and bal go.
-	let (steps, _) = simulate(grid, player, &layout, todo, None)?;
+	let (steps, _) = plans(grid, player, &layout, todo, &mut rng, tries).next()?;
 	let idx = order_index(&steps);
 	if unused(&layout, UTI)
 		&& let Some(&first) = placeholders_of(&layout, CellType::D)
@@ -260,20 +290,8 @@ pub fn make_plan(
 
 	// Second pass: re-plan knowing where uti and bal are, so walks avoid bal
 	// and use gar's fast travel; keep the best of several tries.
-	let mut best = simulate(grid, player, &layout, todo, None)?;
-	let mut best_score = plan_score(&best, &layout);
-	let mut rng = fastrand::Rng::with_seed(seed);
-	for _ in 1..tries {
-		let amount = [1.0, 2.0, 4.0, 8.0][rng.usize(..4)];
-		if let Some(cand) = simulate(grid, player, &layout, todo, Some((&mut rng, amount))) {
-			let score = plan_score(&cand, &layout);
-			if score < best_score {
-				best = cand;
-				best_score = score;
-			}
-		}
-	}
-	let (mut steps, final_player) = best;
+	let (mut steps, final_player) = plans(grid, player, &layout, todo, &mut rng, tries)
+		.min_by_key(|sim| plan_score(sim, &layout))?;
 	let idx = order_index(&steps);
 
 	// obs, then lab, to the earliest L cells.

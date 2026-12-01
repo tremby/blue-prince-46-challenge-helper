@@ -7,7 +7,7 @@
 
 use crate::geom::{ALL, CellType, Dir, Dirs, Pos, iter_bits};
 use crate::pieces::{
-	BAL, BOI, FRZ, GAL, GAR, LAB, LOK, MIR, OBS, PMP, POL, PieceId, RM8, Role, SAU,
+	BAL, BOI, FRZ, GAL, GAR, LAB, LOK, MIR, OBS, PMP, POL, PieceId, RM8, ROT, Role, SAU,
 };
 use crate::rules::{self, Budget};
 use crate::state::State;
@@ -181,6 +181,29 @@ fn check_mir(state: &State) -> (Status, String) {
 	}
 }
 
+/// Whether rot's open sides, and where the player is, leave reachable
+/// cells which can't be walked to now.
+fn check_rot(state: &State) -> (Status, String) {
+	let Some(pos) = state.grid.find(ROT) else {
+		return (Status::Note, "rot not placed yet.".into());
+	};
+	let open = state.player.rot;
+	let cut_off = state.reach().reachable & !state.routes().reachable();
+	if cut_off == 0 {
+		return (
+			Status::Sat,
+			format!("rot at {pos} is open on {open}; nothing is cut off."),
+		);
+	}
+	(
+		Status::Violated,
+		format!(
+			"rot at {pos} is open on {open}, so from here you can't walk to {}.",
+			cell_list(iter_bits(cut_off))
+		),
+	)
+}
+
 fn early_note(state: &State, p: PieceId) -> (Status, String) {
 	match state.placement_number(p) {
 		None => (
@@ -248,6 +271,7 @@ pub fn run_all(state: &State) -> Vec<(&'static str, Status, String)> {
 		out.push((p.short(), check_piece(state, p)));
 	}
 	out.push(("mir", check_mir(state)));
+	out.push(("rot", check_rot(state)));
 	out.push(("obs early", early_note(state, OBS)));
 	out.push(("lab early", early_note(state, LAB)));
 	out.push(("mir late", note_mir_late(state)));

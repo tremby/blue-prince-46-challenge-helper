@@ -1124,14 +1124,16 @@ pub struct Verification {
 /// Search for a completion of `grid` and, if there is one, plan it from
 /// `player`.
 pub fn verify(grid: &Grid, player: Player, limits: Limits) -> Verification {
-	let result = search(grid, limits);
+	let mut result = search(grid, limits);
 	let plan = match &result.outcome {
-		Outcome::Sat(layout) => Some(
-			plan::make_plan(grid, player, layout, plan::DEFAULT_TRIES, 0)
-				.expect("the search found a layout the planner can't order"),
-		),
+		Outcome::Sat(layout) => plan::make_plan(grid, player, layout, plan::DEFAULT_TRIES, 0),
 		_ => None,
 	};
+	if plan.is_none() && matches!(result.outcome, Outcome::Sat(_)) {
+		result.note = "There's a way to fill the grid, but no plan found could walk to every \
+			placement: rot's open sides get in the way. Check them with 'rot'."
+			.into();
+	}
 	Verification { result, plan }
 }
 

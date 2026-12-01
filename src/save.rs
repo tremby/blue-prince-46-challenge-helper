@@ -31,6 +31,15 @@ struct SavedPlayer {
 	elevator: String,
 	#[serde(default)]
 	bal_entries: u32,
+	/// The sides rot can be walked into through, sorted alphabetically.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	rot: Vec<String>,
+}
+
+fn dir_letters(d: Dirs) -> Vec<String> {
+	let mut v: Vec<String> = d.iter().map(|d| d.letter().to_string()).collect();
+	v.sort();
+	v
 }
 
 pub fn to_json(state: &State) -> String {
@@ -39,11 +48,9 @@ pub fn to_json(state: &State) -> String {
 		.iter()
 		.map(|&p| {
 			let c = state.grid.get(p).unwrap();
-			let mut dirs: Vec<String> = c.dirs.iter().map(|d| d.letter().to_string()).collect();
-			dirs.sort();
 			Placement {
 				pos: p.to_string(),
-				dirs,
+				dirs: dir_letters(c.dirs),
 				piece: c.occ.to_string(),
 				from: c.from.map(|f| f.to_string()),
 			}
@@ -57,6 +64,7 @@ pub fn to_json(state: &State) -> String {
 			steps: pl.steps,
 			elevator: pl.elevator.to_string(),
 			bal_entries: pl.bal_entries,
+			rot: dir_letters(pl.rot),
 		}),
 	};
 	serde_json::to_string_pretty(&file).unwrap()
@@ -83,6 +91,11 @@ pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
 				e => return Err(format!("Bad elevator state {e:?}.")),
 			},
 			bal_entries: pl.bal_entries,
+			rot: if pl.rot.is_empty() {
+				Dirs::NONE
+			} else {
+				Dirs::parse(&pl.rot.join(" "))?
+			},
 		}),
 		None => None,
 	};
@@ -93,6 +106,11 @@ pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
 		s.order = fresh.order;
 		if let Some(pl) = player {
 			s.player = pl;
+		}
+		// Files saved before rot's open sides were recorded, or with rot not
+		// placed.
+		if s.player.rot.is_empty() || !s.grid.has(crate::pieces::ROT) {
+			s.player.rot = s.default_rot();
 		}
 		Ok(())
 	})

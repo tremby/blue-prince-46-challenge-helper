@@ -205,3 +205,64 @@ fn parallel_solve_agrees() {
 	};
 	assert!(rules::layout_problems(&layout).is_empty());
 }
+
+/// rot at C2, placed from ent, open on `open`; then lab at D2, placed from
+/// rot.
+fn rot_setup(open: &str) -> State {
+	let mut s = State::new();
+	s.place(c("C2"), d(open), pieces::ROT, None).unwrap();
+	s
+}
+
+#[test]
+fn rot_placed_with_its_l() {
+	let s = rot_setup("SE");
+	assert_eq!(s.grid.dirs(c("C2")), Dirs::ALL);
+	assert_eq!(s.player.rot, d("SE"));
+	// Without an L, only the side it was placed from is known.
+	assert_eq!(rot_setup("NESW").player.rot, d("S"));
+	// The L has to face the cell it's placed from.
+	assert!(
+		State::new()
+			.place(c("C2"), d("NE"), pieces::ROT, None)
+			.is_err()
+	);
+}
+
+#[test]
+fn rot_only_entered_through_open_sides() {
+	let mut s = rot_setup("SE");
+	s.place(c("D2"), d("WN"), pieces::LAB, None).unwrap();
+	assert_eq!(s.player.pos, c("C2"));
+	// Leaving towards D2 leaves it open that way and back the way we came.
+	s.move_to(c("D2")).unwrap();
+	assert_eq!(s.player.rot, d("SE"));
+	s.move_to(c("C1")).unwrap();
+	// Turned to face north and east, it can't be entered from ent.
+	s.set_rot(d("NE")).unwrap();
+	assert!(s.route_to(c("C2")).is_none());
+	assert!(s.route_to(c("D2")).is_none());
+	let check = pipes::checks::run_all(&s);
+	let (_, status, msg) = check.iter().find(|c| c.0 == "rot").unwrap();
+	assert_eq!(*status, pipes::checks::Status::Violated, "{msg}");
+	s.undo().unwrap();
+	assert!(s.route_to(c("D2")).is_some());
+}
+
+#[test]
+fn rot_saved() {
+	let s = rot_setup("SE");
+	let json = pipes::save::to_json(&s);
+	let mut t = State::new();
+	pipes::save::load_json(&mut t, &json).unwrap();
+	assert_eq!(t.player.rot, d("SE"));
+	// Older files without it: just the side it was placed from.
+	let old = json.replace(
+		"\"rot\": [\n      \"E\",\n      \"S\"\n    ]",
+		"\"rot\": []",
+	);
+	assert_ne!(old, json);
+	let mut t = State::new();
+	pipes::save::load_json(&mut t, &old).unwrap();
+	assert_eq!(t.player.rot, d("S"));
+}

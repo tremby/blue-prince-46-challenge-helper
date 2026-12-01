@@ -1,9 +1,10 @@
 //! The live puzzle: placements in the order they were made, the player's
-//! position, step count, and elevator, and undo history.
+//! position, step count, elevator, and which way rot is open, and undo
+//! history.
 
-use crate::geom::{Dir, Dirs, Pos};
+use crate::geom::{CellType, Dir, Dirs, Pos};
 use crate::grid::{Cell, ENT_POS, Grid, Occupant};
-use crate::pieces::PieceId;
+use crate::pieces::{PieceId, ROT};
 use crate::rules::{self, Elevator, Player, Problem, Reach, Route, Routes};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -117,6 +118,7 @@ impl State {
 			&self.reach(),
 			self.player.pos,
 			self.player.elevator,
+			self.player.rot,
 		)
 	}
 
@@ -135,6 +137,7 @@ impl State {
 			s.player.steps -= route.steps as i32;
 			s.player.bal_entries += route.bal_entries;
 			s.player.elevator = route.elevator;
+			s.player.rot = route.rot;
 			Ok(())
 		})?;
 		Ok(route)
@@ -156,6 +159,30 @@ impl State {
 			s.player.steps = steps;
 			Ok(())
 		});
+	}
+
+	/// Say which sides rot can be walked into through (a correction): an L,
+	/// or a single side if the other isn't known.
+	pub fn set_rot(&mut self, open: Dirs) -> Result<(), String> {
+		if !self.grid.has(ROT) {
+			return Err("rot isn't placed.".into());
+		}
+		if !matches!(open.cell_type(), Some(CellType::L | CellType::D)) {
+			return Err(ROT_DIRS.into());
+		}
+		self.batch(|s| {
+			s.player.rot = open;
+			Ok(())
+		})
+	}
+
+	/// The sides rot is open on, assumed when nothing says: the side it was
+	/// placed from. Empty if it isn't placed.
+	pub fn default_rot(&self) -> Dirs {
+		self.grid
+			.find(ROT)
+			.and_then(|p| Some(Dirs::of(&[p.direction_to(self.grid.get(p)?.from?)?])))
+			.unwrap_or(Dirs::NONE)
 	}
 
 	pub fn set_elevator(&mut self, elevator: Elevator) {
@@ -230,6 +257,10 @@ impl State {
 	/// automatically if not given), walking the player there first. Leaves
 	/// the state unchanged if it isn't legal. Returns the source and the
 	/// route walked, if any.
+	///
+	/// rot is an X, but `dirs` may instead be its L as offered, the sides it
+	/// can be walked into through; that must include the side it's placed
+	/// from. Without an L, only that side is taken to be open.
 	pub fn place(
 		&mut self,
 		pos: Pos,
@@ -237,6 +268,13 @@ impl State {
 		piece: PieceId,
 		source: Option<Pos>,
 	) -> Result<(Pos, Option<Route>), String> {
+		let (dirs, rot_open) = match (piece, dirs.cell_type()) {
+			(ROT, Some(CellType::X)) => (dirs, None),
+			(ROT, Some(CellType::L)) => (Dirs::ALL, Some(dirs)),
+			(ROT, _) => return Err(ROT_DIRS.into()),
+			_ => (dirs, None),
+		};
+		let faces = |src: Pos| rot_open.is_none_or(|o| o.contains(pos.direction_to(src).unwrap()));
 		if piece.is_fixed() {
 			return Err(format!(
 				"{piece} ({}) is a fixed piece, placed automatically; it can't be placed manually.",
@@ -258,9 +296,16 @@ impl State {
 		}
 		let source = match source {
 			None => {
-				let sources = self.legal_sources(pos, dirs, piece);
+				let mut sources = self.legal_sources(pos, dirs, piece);
 				if sources.is_empty() {
 					return Err(self.describe_problems(pos, dirs, piece));
+				}
+				sources.retain(|&src| faces(src));
+				if sources.is_empty() {
+					return Err(format!(
+						"rot's L must be open towards the cell it's placed from, and {} isn't one.",
+						rot_open.unwrap()
+					));
 				}
 				self.choose_source(&sources)
 			}
@@ -277,6 +322,11 @@ impl State {
 					return Err(format!(
 						"Can't place {piece} at {pos} from {src}: {}.",
 						join(&probs)
+					));
+				}
+				if !faces(src) {
+					return Err(format!(
+						"rot's L must be open towards {src}, the cell it's placed from."
 					));
 				}
 				src
@@ -296,6 +346,9 @@ impl State {
 				},
 			);
 			s.order.push(pos);
+			if piece == ROT {
+				s.player.rot = rot_open.unwrap_or(Dirs::of(&[pos.direction_to(source).unwrap()]));
+			}
 			Ok(route)
 		})?;
 		Ok((source, route))
@@ -375,6 +428,9 @@ impl State {
 			s.order = new_order;
 			if !s.reach().contains(s.player.pos) {
 				s.player.pos = ENT_POS;
+			}
+			if !s.grid.has(ROT) {
+				s.player.rot = Dirs::NONE;
 			}
 			Ok(())
 		})?;
@@ -522,6 +578,8 @@ impl State {
 		self.order.iter().position(|&p| p == pos).map(|i| i + 1)
 	}
 }
+
+const ROT_DIRS: &str = "rot's open sides are an L, as in NE, or one side if the other isn't known.";
 
 fn join(probs: &[Problem]) -> String {
 	join_with(probs, "; ")

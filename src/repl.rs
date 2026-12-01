@@ -4,7 +4,7 @@
 use crate::checks;
 use crate::geom::{CellType, Dir, Dirs, Pos, iter_bits};
 use crate::grid::{ENT_POS, FOU_POS, Grid};
-use crate::pieces::{PieceId, Role};
+use crate::pieces::{PieceId, ROT, Role};
 use crate::plan::PlanStep;
 use crate::render::{self, RESET};
 use crate::rules::{self, Elevator, Hop, Route};
@@ -42,6 +42,10 @@ Commands (short forms in brackets):
   goto [g] <cell>          Walk somewhere by the cheapest route.
   at <cell>                Say where you are, without spending anything.
   elevator [up | down]     Show or set the elevator.
+  rot [L]                  Show or correct the sides rot can be walked into
+                           through: an L like NE, or one side if the other
+                           isn't known. Walking out of rot changes them; when
+                           placing rot, give its L as offered (place D5 rot NE).
   dist <cell>              The cheapest walk there, and graph distances from
                            C1 and B8.
   status [st]              Pool counts by type.
@@ -118,6 +122,7 @@ const COMMANDS: &[(&str, Command)] = &[
 	("g", Repl::cmd_goto),
 	("at", Repl::cmd_at),
 	("elevator", Repl::cmd_elevator),
+	("rot", Repl::cmd_rot),
 	("check", Repl::cmd_check),
 	("c", Repl::cmd_check),
 	("hints", Repl::cmd_hints),
@@ -236,6 +241,15 @@ fn walked(route: &Route) -> String {
 	)
 }
 
+/// rot's open sides, as words.
+fn rot_open(open: Dirs) -> String {
+	match open.len() {
+		0 => "closed on every side".into(),
+		1 => format!("open on {} (and one side next to it, not yet known)", open),
+		_ => format!("open on {}", open),
+	}
+}
+
 fn arg_cell(args: &[String], usage: &str) -> Result<Pos, String> {
 	Pos::parse(args.first().ok_or_else(|| format!("Usage: {usage}"))?)
 }
@@ -293,8 +307,12 @@ impl Repl {
 
 	fn player_str(&self) -> String {
 		let p = &self.state.player;
+		let rot = match self.state.grid.find(ROT) {
+			Some(pos) => format!("; rot at {pos} {}", rot_open(p.rot)),
+			None => String::new(),
+		};
 		format!(
-			"You're in {} with {} step(s) left; elevator {}; bal entered {} time(s).",
+			"You're in {} with {} step(s) left; elevator {}; bal entered {} time(s){rot}.",
 			p.pos, p.steps, p.elevator, p.bal_entries
 		)
 	}
@@ -432,12 +450,19 @@ impl Repl {
 		}
 		let (pos, piece) = (cell.unwrap(), piece.unwrap());
 		let (src, route) = self.state.place(pos, dirs, piece, source)?;
+		let dirs = self.state.grid.dirs(pos);
 		let t = dirs.cell_type().map_or("?".into(), |t| t.to_string());
 		let _ = write!(
 			out,
 			"Placed {pos} as {t} {dirs} [{}] from {src}.",
 			piece_tag(piece)
 		);
+		if piece == ROT {
+			let _ = write!(out, " It's {}.", rot_open(self.state.player.rot));
+			if self.state.player.rot.len() == 1 {
+				let _ = write!(out, " Give its other open side with 'rot', as in 'rot NE'.");
+			}
+		}
 		if let Some(n) = note {
 			let _ = write!(out, "  ({n})");
 		}
@@ -856,6 +881,19 @@ impl Repl {
 		Ok(())
 	}
 
+	fn cmd_rot(&mut self, args: &[String], out: Out) -> CmdResult {
+		if let Some(a) = args.first() {
+			self.state.set_rot(
+				Dirs::parse(&args.join(" ")).map_err(|_| format!("Not directions: {a:?}"))?,
+			)?;
+		}
+		let _ = match self.state.grid.find(ROT) {
+			Some(pos) => writeln!(out, "rot at {pos} is {}.", rot_open(self.state.player.rot)),
+			None => writeln!(out, "rot isn't placed."),
+		};
+		Ok(())
+	}
+
 	// ---- checks and advice ----
 
 	fn cmd_check(&mut self, _: &[String], out: Out) -> CmdResult {
@@ -1112,6 +1150,9 @@ impl Repl {
 						Pos::all().map(|p| p.to_string()).collect()
 					}
 					"elevator" if args.is_empty() => vec!["up".into(), "down".into()],
+					"rot" if args.is_empty() => ["NE", "ES", "SW", "NW", "N", "E", "S", "W"]
+						.map(String::from)
+						.to_vec(),
 					"pieces" | "cells" => FILTER_WORDS.iter().map(|s| s.to_string()).collect(),
 					_ => Vec::new(),
 				}
