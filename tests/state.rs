@@ -342,3 +342,18 @@ fn resources_set_undone_and_saved() {
 	assert_eq!(pipes::state::Resources::index("die"), Ok(0));
 	assert_eq!(pipes::state::Resources::index("key"), Ok(3));
 }
+
+/// From the start, obs comes among the first placements, and of the free
+/// D pieces, cck before any without a priority.
+#[test]
+fn plans_follow_priorities() {
+	let s = State::new();
+	let limits = Limits { nodes: u64::MAX, time: Duration::from_secs(60), workers: 1 };
+	let plan = search::verify(&s.grid, s.player, limits).plan.expect("a plan");
+	let at = |p: PieceId| plan.steps.iter().position(|st| st.occ.piece() == Some(p)).unwrap();
+	assert!(at(pieces::OBS) < 3, "obs at {}", at(pieces::OBS));
+	assert!(at(pieces::OBS) < at(pieces::LAB));
+	for d in [pieces::STU, pieces::WLK, pieces::ATT, pieces::STO, pieces::WCL, pieces::VAU, pieces::MRM] {
+		assert!(at(pieces::CCK) < at(d), "cck after {d}");
+	}
+}

@@ -2,38 +2,80 @@
 //! remaining cells in, the cell to place each from, how the player walks
 //! between them, and what that costs in steps.
 //!
+//! Pieces have priorities (see [`priority`]): how many extra steps a plan
+//! will walk to place one sooner, or (if negative) later.
+//!
 //! The layout may hold placeholders for pieces which are interchangeable as
 //! far as hard rules go. Their identities are chosen here, from the plan, to
 //! suit the soft preferences:
 //!
-//! - obs, then lab, go to the earliest-placed L cells;
 //! - bal goes to an I cell the plan never walks into, if there is one (or
 //!   else the one entered least, and latest);
-//! - uti goes to the earliest-placed D cell, since once it and gar are both
-//!   placed there are more fast-travel links;
 //! - frz goes to the D cell with the shortest walk from sau, ties going to
 //!   the later-placed one;
-//! - every other placeholder gets any remaining piece of its type.
+//! - the rest go by priority, the earliest-placed cells of each type to the
+//!   highest-priority pieces (so obs, then lab, to the earliest L cells).
 //!
 //! Planning is greedy: at each point, among all placements currently legal,
 //! walk to the cheapest one (bal entries counted as
-//! [`rules::BAL_ENTRY_WEIGHT`] steps), preferring L cells while obs is still
-//! to place (by up to [`OBS_EARLY_BONUS`] steps), and holding mir back until
-//! nothing else can be placed. Several plans are made this way, the later
-//! ones with random noise added to walking costs, and the best kept (see
-//! [`plan_score`]). The result is sensible, not necessarily step-optimal.
+//! [`rules::BAL_ENTRY_WEIGHT`] steps), less the priority of the piece (for a
+//! placeholder, the highest of the pieces it could still become; scaled
+//! down when steps are short, see [`PRIORITY_FULL_STEPS`]), and
+//! holding mir back until nothing else can be placed. Several plans are
+//! made this way, the later ones with random noise added to walking costs,
+//! and the best kept (see [`plan_score`]). The result is sensible, not
+//! necessarily step-optimal.
 
 use crate::geom::{CellType, Dirs, Pos, iter_bits};
 use crate::grid::{Cell, Grid, Occupant};
-use crate::pieces::{BAL, FRZ, LAB, MIR, OBS, PieceId, SAU, SPR, UTI};
+use crate::pieces::{
+	BAL, BOI, CCK, CLO, FRZ, GAL, GAR, LAB, LOK, MIR, OBS, PAR, PMP, POL, PieceId, RM8, SAU, SPR,
+	UTI,
+};
 use crate::rules::{self, Hop, Player, Routes};
 
-/// Pieces whose identity is chosen here to suit the preferences.
-pub const SOFT_PIECES: [PieceId; 5] = [OBS, LAB, BAL, FRZ, UTI];
+/// How many extra steps a plan will walk to place a piece sooner, or (if
+/// negative) later:
+///
+/// - obs, top, since it allows redraws;
+/// - cck, for what it holds, and gar and rm8, for their tight rules;
+/// - lab, early but less so than obs;
+/// - uti (which makes gar more useful), spr, par, and clo (not blue), and
+///   boi, pmp, and sau, which have constrained positions;
+/// - pol and gal, a little, as prerequisites;
+/// - frz late (it also goes near sau), and lok later (better once cnf
+///   exists).
+///
+/// mir is held back until nothing else can be placed.
+pub fn priority(p: PieceId) -> f64 {
+	match p {
+		OBS => 3.0,
+		CCK | GAR | RM8 => 2.0,
+		LAB => 1.5,
+		UTI | SPR | PAR | CLO | BOI | PMP | SAU => 1.0,
+		POL | GAL => 0.5,
+		FRZ => -1.0,
+		LOK => -2.0,
+		_ => 0.0,
+	}
+}
 
-/// How many extra steps a plan will walk to place an L (to become obs)
-/// sooner, while obs is still to place.
-pub const OBS_EARLY_BONUS: f64 = 3.0;
+/// Priorities count in full with at least this many steps left, and less
+/// in proportion with fewer.
+pub const PRIORITY_FULL_STEPS: f64 = 30.0;
+
+/// For each type, the priorities of the pieces a placeholder of that type
+/// could still become, highest first.
+fn claims(grid: &Grid, layout: &Grid) -> [Vec<f64>; 5] {
+	let mut out: [Vec<f64>; 5] = Default::default();
+	for p in PieceId::pool().filter(|&p| !grid.has(p) && !layout.has(p)) {
+		out[p.ctype().index()].push(priority(p));
+	}
+	for v in &mut out {
+		v.sort_by(|a, b| b.total_cmp(a));
+	}
+	out
+}
 
 pub const DEFAULT_TRIES: usize = 200;
 
@@ -54,6 +96,8 @@ pub struct PlanStep {
 	pub path: Vec<(Pos, Hop)>,
 	/// Steps left after the walk.
 	pub steps_left: i32,
+	/// The priority the planner gave the placement (see [`priority`]).
+	pub priority: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -144,16 +188,19 @@ fn simulate(
 	player: Player,
 	layout: &Grid,
 	todo: u64,
+	weighting: f64,
 	mut noise: Option<(&mut fastrand::Rng, f64)>,
 ) -> Option<Sim> {
 	let mut grid = grid.clone();
 	let mut player = player;
 	let mut todo = todo;
-	let mut obs_done = grid.has(OBS);
+	let mut claims = claims(&grid, layout);
 	let mut steps = Vec::with_capacity(todo.count_ones() as usize);
 	while todo != 0 {
 		let reach = rules::reach(&grid);
 		let routes = Routes::new(&grid, &reach, player.pos, player.elevator, player.rot);
+		// Priorities buy less walking as steps run short.
+		let scarcity = weighting * (player.steps.max(0) as f64 / PRIORITY_FULL_STEPS).min(1.0);
 		let mut best: Option<((bool, f64, usize), Pos, Pos)> = None;
 		for pos in iter_bits(todo) {
 			let cell = layout.get(pos).unwrap();
@@ -165,9 +212,11 @@ fn simulate(
 				if let Some((rng, amount)) = noise.as_mut() {
 					weight += rng.f64() * *amount;
 				}
-				if !obs_done && cell.occ == Occupant::Any(CellType::L) {
-					weight -= OBS_EARLY_BONUS;
-				}
+				weight -= scarcity
+					* match cell.occ {
+						Occupant::Piece(p) => priority(p),
+						Occupant::Any(t) => claims[t.index()].first().copied().unwrap_or(0.0),
+					};
 				let key = (cell.occ.is(MIR), weight, pos.index());
 				if best
 					.as_ref()
@@ -189,9 +238,11 @@ fn simulate(
 			src,
 		));
 		todo &= !pos.bit();
-		if cell.occ.is(OBS) || cell.occ == Occupant::Any(CellType::L) {
-			obs_done = true;
-		}
+		steps.last_mut().unwrap().priority = match cell.occ {
+			Occupant::Piece(p) => priority(p),
+			Occupant::Any(t) if !claims[t.index()].is_empty() => claims[t.index()].remove(0),
+			Occupant::Any(_) => 0.0,
+		};
 	}
 	Some((steps, player))
 }
@@ -231,6 +282,10 @@ fn take_step(
 		spr_bonus: walk.spr_bonus,
 		path: walk.path,
 		steps_left: player.steps,
+		priority: match cell.occ {
+			Occupant::Piece(p) => priority(p),
+			Occupant::Any(_) => 0.0,
+		},
 	}
 }
 
@@ -259,9 +314,11 @@ fn recost(grid: &Grid, player: Player, layout: &Grid, steps: &[PlanStep]) -> Opt
 	Some((out, player))
 }
 
-/// Up to `count` plans, the first without noise and the rest with. Some
-/// may get stuck (if rot ends up closed towards where it's needed), and are
-/// left out.
+/// Up to `count` plans: the first two without noise, with priorities in
+/// full and ignored; the rest with noise, and priorities counted in part,
+/// in full, or not at all, so the best by [`plan_score`] doesn't pay for
+/// priorities with steps it can't afford. Some may get stuck (if rot ends
+/// up closed towards where it's needed), and are left out.
 fn plans<'a>(
 	grid: &'a Grid,
 	player: Player,
@@ -272,12 +329,17 @@ fn plans<'a>(
 ) -> impl Iterator<Item = Sim> + 'a {
 	(0..count).filter_map(move |i| {
 		let amount = [1.0, 2.0, 4.0, 8.0][rng.usize(..4)];
-		let noise = if i == 0 {
+		let weighting = match i {
+			0 => 1.0,
+			1 => 0.0,
+			_ => [0.0, 0.25, 0.5, 1.0][rng.usize(..4)],
+		};
+		let noise = if i < 2 {
 			None
 		} else {
 			Some((&mut *rng, amount))
 		};
-		simulate(grid, player, layout, todo, noise)
+		simulate(grid, player, layout, todo, weighting, noise)
 	})
 }
 
@@ -298,21 +360,28 @@ fn walk_entries(steps: &[PlanStep], pos: Pos) -> (usize, Option<usize>) {
 }
 
 /// Lower is better: first how far steps fall below 1 at the lowest, then
-/// entries into bal, then how late the first L (obs) is placed, then (more
+/// entries into bal, then how late high-priority pieces are placed (the sum
+/// of each placement's priority times its position in the plan), then (more
 /// being better) the steps left at the end.
-pub fn plan_score(sim: &Sim, layout: &Grid) -> (i32, u32, usize, i32) {
+pub fn plan_score(sim: &Sim) -> (i32, u32, i64, i32) {
 	let (steps, final_player) = sim;
 	let lowest = steps
 		.iter()
 		.map(|s| s.steps_left)
 		.min()
 		.unwrap_or(final_player.steps);
-	let first_l = steps
+	let lateness: f64 = steps
 		.iter()
-		.position(|s| layout.get(s.pos).unwrap().occ == Occupant::Any(CellType::L))
-		.unwrap_or(steps.len());
+		.enumerate()
+		.map(|(i, s)| s.priority * i as f64)
+		.sum();
 	let bals = steps.iter().map(|s| s.bal_entries).sum();
-	((1 - lowest).max(0), bals, first_l, -final_player.steps)
+	(
+		(1 - lowest).max(0),
+		bals,
+		(lateness * 10.0).round() as i64,
+		-final_player.steps,
+	)
 }
 
 /// Walking distances from `start` over complete connections.
@@ -365,15 +434,40 @@ pub fn make_plan(
 
 	let mut rng = fastrand::Rng::with_seed(seed);
 
-	// First pass: plan with placeholders, to decide where uti and bal go.
+	// Everything not yet given an identity, by priority: the earliest cells
+	// of each type to the highest-priority pieces.
+	let by_priority = |layout: &mut Grid, idx: &[usize; 45]| {
+		let mut available: Vec<PieceId> = PieceId::pool()
+			.filter(|&p| !grid.has(p) && !layout.has(p))
+			.collect();
+		available.sort_by(|a, b| {
+			priority(*b)
+				.total_cmp(&priority(*a))
+				.then(a.short().cmp(b.short()))
+		});
+		let mut by_order: Vec<Pos> = iter_bits(todo).collect();
+		by_order.sort_by_key(|p| idx[p.index()]);
+		for pos in by_order {
+			if let Occupant::Any(t) = layout.get(pos).unwrap().occ {
+				let i = available
+					.iter()
+					.position(|p| p.ctype() == t)
+					.expect("pool ran out of a type");
+				layout.set_occupant(pos, Occupant::Piece(available.remove(i)));
+			}
+		}
+	};
+
+	// First pass: plan with placeholders, to decide where uti (by priority)
+	// and bal go.
 	let (steps, _) = plans(grid, player, &layout, todo, &mut rng, tries).next()?;
 	let idx = order_index(&steps);
-	if unused(&layout, UTI)
-		&& let Some(&first) = placeholders_of(&layout, CellType::D)
-			.iter()
-			.min_by_key(|p| idx[p.index()])
-	{
-		layout.set_occupant(first, Occupant::Piece(UTI));
+	if unused(&layout, UTI) {
+		let mut trial = layout.clone();
+		by_priority(&mut trial, &idx);
+		if let Some(pos) = trial.find(UTI) {
+			layout.set_occupant(pos, Occupant::Piece(UTI));
+		}
 	}
 	if unused(&layout, BAL) {
 		let key = |p: &Pos| {
@@ -394,21 +488,9 @@ pub fn make_plan(
 
 	// Second pass: re-plan knowing where uti and bal are, so walks avoid bal
 	// and use gar's fast travel; keep the best of several tries.
-	let (mut steps, final_player) = plans(grid, player, &layout, todo, &mut rng, tries)
-		.min_by_key(|sim| plan_score(sim, &layout))?;
+	let (mut steps, final_player) =
+		plans(grid, player, &layout, todo, &mut rng, tries).min_by_key(plan_score)?;
 	let idx = order_index(&steps);
-
-	// obs, then lab, to the earliest L cells.
-	let mut early_ls = placeholders_of(&layout, CellType::L);
-	early_ls.sort_by_key(|p| idx[p.index()]);
-	let mut early_ls = early_ls.into_iter();
-	for p in [OBS, LAB] {
-		if unused(&layout, p)
-			&& let Some(pos) = early_ls.next()
-		{
-			layout.set_occupant(pos, Occupant::Piece(p));
-		}
-	}
 
 	// frz to the D cell nearest sau (by walking), ties to the later one.
 	if unused(&layout, FRZ) {
@@ -426,20 +508,7 @@ pub fn make_plan(
 		}
 	}
 
-	// Everything else: any remaining piece of the right type, alphabetically.
-	let mut available: Vec<PieceId> = PieceId::pool().filter(|&p| unused(&layout, p)).collect();
-	available.sort_by_key(|p| p.short());
-	let mut by_order: Vec<Pos> = iter_bits(todo).collect();
-	by_order.sort_by_key(|p| idx[p.index()]);
-	for pos in by_order {
-		if let Occupant::Any(t) = layout.get(pos).unwrap().occ {
-			let i = available
-				.iter()
-				.position(|p| p.ctype() == t)
-				.expect("pool ran out of a type");
-			layout.set_occupant(pos, Occupant::Piece(available.remove(i)));
-		}
-	}
+	by_priority(&mut layout, &idx);
 
 	let (steps, final_player) = recost(grid, player, &layout, &steps).unwrap_or_else(|| {
 		// Only if a walk no longer works, which a detour by way of spr could

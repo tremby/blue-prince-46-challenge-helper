@@ -254,12 +254,30 @@ turn out solvable, so an undecided check most likely means an unsolvable grid.
 
 ### Planning
 
-The planner simulates the player: at each point it walks to the cheapest legal placement, prefers
-an L while `obs` is still to place (by up to 3 steps), and holds `mir` back until nothing else is
-possible.
-It makes 200 such plans, all but the first with random noise added to walking costs, and keeps the
-best by: least shortfall below 1 step, then fewest `bal` entries, then earliest `obs`, then most
-steps left.
+Pieces have priorities: how many extra steps a plan will walk to place one sooner, or, if
+negative, later.
+
+| Pieces | Steps |
+| --- | --- |
+| `obs` (allows redraws) | 3 |
+| `cck` (what it holds), `gar` and `rm8` (tight rules) | 2 |
+| `lab` | 1.5 |
+| `uti` (makes `gar` more useful); `spr`, `par`, and `clo` (not blue); `boi`, `pmp`, and `sau` (constrained positions) | 1 |
+| `pol` and `gal` (prerequisites) | 0.5 |
+| `frz` | −1 |
+| `lok` (better once `cnf` exists) | −2 |
+
+The table is `plan::priority`.
+Priorities count in full with at least 30 steps left, and less in proportion with fewer.
+
+The planner simulates the player: at each point it walks to the cheapest legal placement, less
+its priority (for a placeholder, the highest of the pieces it could still become), and holds `mir`
+back until nothing else is possible.
+It makes 200 such plans: two without noise, with priorities in full and ignored, and the rest
+with random noise added to walking costs and priorities counted in full, in part, or not at all.
+It keeps the best by: least shortfall below 1 step, then fewest `bal` entries, then
+high-priority pieces placed earliest, then most steps left.
+So priorities don't cost steps a plan can't afford, if another plan can avoid it.
 Plans are sensible, not optimal.
 
 Of the steps there are to pick up, plans only count on `spr`'s, and only once `spr` is placed,
@@ -268,10 +286,10 @@ Its bonus grows as the grid fills, so it's kept in reserve: a walk which would t
 goes by way of `spr` first, if that leaves more.
 Walks which happen to pass through it pick it up anyway.
 
-Then it decides identities for the placeholders: `obs` then `lab` to the earliest L cells, `bal`
-to an I cell the plan never walks into (or the one entered least and latest), `uti` to the
-earliest D cell (opening `gar`'s fast travel sooner), `frz` to the D cell nearest `sau`, and any
-remaining piece of the right type to the rest.
+Then it decides identities for the placeholders: `bal` to an I cell the plan never walks into (or
+the one entered least and latest), `frz` to the D cell nearest `sau`, and the rest by priority,
+the earliest cells of each type to the highest-priority pieces (so `obs`, then `lab`, to the
+earliest L cells).
 Then it makes the same placements again with the real pieces, so `spr`'s bonus is counted where
 it's picked up.
 
