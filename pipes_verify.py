@@ -516,6 +516,9 @@ def _search_from(grid, piece_pos, free_remaining, unfilled, node_budget, time_bu
             entry_reach.difference_update(newly_added)
             stub_count[0] -= stub_delta
             loop_count[0] -= loop_delta
+            for _t in types_legal_here:
+                legal_cells[_t] += 1
+            unplaced_by_type[ctype] += 1
             if _is_placeholder(piece_choice):
                 free_remaining[ctype] += 1
             else:
