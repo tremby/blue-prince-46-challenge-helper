@@ -47,7 +47,7 @@ pyreadline3` gets you the full experience there too, if you want it.
   one of the 45 cells is a named `PieceDef` (short code + long alias + structural type + role).
 - `pipes_state.py` — the mutable puzzle state: placements, undo history, per-piece bookkeeping, the
   complete-connection graph (matched edges), BFS/distance/component queries, ASCII rendering.
-- `pipes_constraints.py` — one checker function per constrained piece (rm8, gal, stu, gar, pol,
+- `pipes_constraints.py` — one checker function per constrained piece (rm8, gal, gar, pol,
   bal, mir, boi, ...) plus global connectivity, each returning `SAT` / `VIOLATED` / `PENDING` with a
   human-readable reason.
 - `pipes_verify.py` — a backtracking solver that tries to complete the *current* partial grid into
@@ -61,9 +61,9 @@ Every one of the 45 cells is a distinct, named **piece**, in one of three roles:
 - **FIXED** (3: `ent`/entrance-hall=C1, `fou`/foundation=B8, `ant`/antechamber=C9) — pre-placed, permanent
   position and orientation, not drawn from the pool. `ent` and `fou` are the two walk-graph
   entries.
-- **CONSTRAINED** (13: `rm8`, `gal`, `stu`, `gar`, `pol`, `lok`, `pmp`, `sau`, `bal`, `frz`, `mir`,
+- **CONSTRAINED** (12: `rm8`, `gal`, `gar`, `pol`, `lok`, `pmp`, `sau`, `bal`, `frz`, `mir`,
   `obs`, `boi`) — pool pieces with a dedicated hard-constraint check in `pipes_constraints.py`.
-- **FREE** (29) — the remaining pool pieces. No constraint of their own; any legal
+- **FREE** (30) — the remaining pool pieces. No constraint of their own; any legal
   position/orientation is fine.
 
 Every piece has a unique 3-letter short code and a longer alias (e.g. `gar` / `garden`), and
@@ -431,8 +431,6 @@ back if I read something differently than you intended:
 - **boi's arrival rule**: checked as an existence condition — at least one of the two *allowed*
   directions must be a complete connection to a neighbor that is itself connected to an entry.
   I don't require it to be the *shortest* path, just *a* path, per your confirmation.
-- **stu's distance-3 rule**: measured strictly within C1's own BFS tree (not the union with B8's
-  component), per your clarification.
 - **bal ↔ D cell, or both-sides-reach-an-entry**: satisfied by *either* of two branches. Branch 1
   (the original rule): a complete connection directly to a D cell, on either side — mere grid
   adjacency doesn't count. Branch 2: both of bal's two connections independently reach *some* entry

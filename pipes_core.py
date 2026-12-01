@@ -156,7 +156,7 @@ def orientations_for_type(ctype, allowed):
 #   - FIXED:       the 3 pre-placed cells (C1, C9, B8). Not drawn from the
 #                   pool; position and orientation are baked in.
 #   - CONSTRAINED: pool pieces with a dedicated hard-constraint rule
-#                   (rm8, gal, stu, gar, pol, lok, pmp, sau, bal, frz, mir,
+#                   (rm8, gal, gar, pol, lok, pmp, sau, bal, frz, mir,
 #                   obs, boi).
 #   - FREE:        the remaining pool pieces. They carry no rule of their
 #                   own -- any position/orientation is fine as long as the
@@ -210,7 +210,6 @@ _CONSTRAINED = [
     _P('gal', 'gallery', 'I', PieceRole.CONSTRAINED),
     _P('lok', 'locker-room', 'I', PieceRole.CONSTRAINED),
     _P('bal', 'ballroom', 'I', PieceRole.CONSTRAINED),
-    _P('stu', 'study', 'D', PieceRole.CONSTRAINED),
     _P('gar', 'garage', 'D', PieceRole.CONSTRAINED),
     _P('sau', 'sauna', 'D', PieceRole.CONSTRAINED),
     _P('frz', 'freezer', 'D', PieceRole.CONSTRAINED),
@@ -244,8 +243,9 @@ _FREE = [
     _P('off', 'office', 'L', PieceRole.FREE),
     _P('lib', 'library', 'L', PieceRole.FREE),
     _P('lab', 'laboratory', 'L', PieceRole.FREE),
-    # D x9
+    # D x10
     _P('clo', 'closet', 'D', PieceRole.CONSTRAINED, color=Color.BRIGHT_RED),
+    _P('stu', 'study', 'D', PieceRole.FREE),
     _P('wlk', 'walk-in-closet', 'D', PieceRole.FREE),
     _P('att', 'attic', 'D', PieceRole.FREE),
     _P('sto', 'storeroom', 'D', PieceRole.FREE),

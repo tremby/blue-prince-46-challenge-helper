@@ -146,21 +146,6 @@ def check_gal(state):
         f"gal at {cell_str(pos)} is NOT currently reachable from an entry avoiding rm8."
 
 
-def check_stu(state):
-    if 'stu' not in state.piece_pos:
-        return 'PENDING', "stu not placed yet."
-    pos = state.piece_pos['stu']
-    from pipes_core import parse_cell
-    c1 = parse_cell('C1')
-    dist = state.bfs_from([c1])
-    if pos not in dist:
-        return 'PENDING' if state.remaining_cells() else 'VIOLATED', \
-            f"stu at {cell_str(pos)} is not currently connected to C1's network."
-    if dist[pos] <= 3:
-        return 'SAT', f"stu at {cell_str(pos)} is distance {dist[pos]} from C1 (<=3)."
-    return 'VIOLATED', f"stu at {cell_str(pos)} is distance {dist[pos]} from C1 (>3)."
-
-
 def check_gar(state):
     if 'gar' not in state.piece_pos:
         return 'PENDING', "gar not placed yet."
@@ -268,7 +253,6 @@ ALL_CHECKS = [
     ('connectivity', check_connectivity),
     ('rm8', check_rm8),
     ('gal', check_gal),
-    ('stu', check_stu),
     ('gar', check_gar),
     ('pol', check_pol),
     ('bal', check_bal),
