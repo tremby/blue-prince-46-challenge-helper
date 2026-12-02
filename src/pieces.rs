@@ -34,6 +34,9 @@ pub struct PieceDef {
 	pub fixed: Option<(Pos, Dirs)>,
 	/// Fixed pieces only: whether it's an entry.
 	pub entry: bool,
+	/// Gems to pay on choosing it from a draw (unless the player has the
+	/// bracelet).
+	pub cost: u8,
 }
 
 /// A piece, as an index into [`PIECES`].
@@ -131,6 +134,7 @@ const DEFAULT: PieceDef = PieceDef {
 	color: Color::Blue,
 	fixed: None,
 	entry: false,
+	cost: 0,
 };
 
 roster! {
@@ -142,44 +146,44 @@ roster! {
 
 	RM8 = "rm8", "room-8", L, Constrained;
 	PMP = "pmp", "pump-room", L, Constrained;
-	OBS = "obs", "observatory", L, Constrained;
+	OBS = "obs", "observatory", L, Constrained, cost: 1;
 	GAL = "gal", "gallery", I, Constrained;
-	LOK = "lok", "locker-room", I, Constrained;
-	BAL = "bal", "ballroom", I, Constrained;
-	GAR = "gar", "garage", D, Constrained;
+	LOK = "lok", "locker-room", I, Constrained, cost: 1;
+	BAL = "bal", "ballroom", I, Constrained, cost: 2;
+	GAR = "gar", "garage", D, Constrained, cost: 1;
 	SAU = "sau", "sauna", D, Constrained;
 	FRZ = "frz", "freezer", D, Constrained;
 	MIR = "mir", "chamber-of-mirrors", D, Constrained;
-	POL = "pol", "pool", T, Constrained;
-	BOI = "boi", "boiler-room", T, Constrained;
+	POL = "pol", "pool", T, Constrained, cost: 1;
+	BOI = "boi", "boiler-room", T, Constrained, cost: 1;
 
-	ROT = "rot", "rotunda", X, Free;
+	ROT = "rot", "rotunda", X, Free, cost: 3;
 	DEN = "den", "den", T, Free;
-	DRW = "drw", "drawing-room", T, Free;
-	SEC = "sec", "security", T, Free;
+	DRW = "drw", "drawing-room", T, Free, cost: 1;
+	SEC = "sec", "security", T, Free, cost: 1;
 	DIN = "din", "dining-room", T, Free;
-	AQM = "aqm", "aquarium", T, Free, color: Color::Rainbow;
+	AQM = "aqm", "aquarium", T, Free, color: Color::Rainbow, cost: 1;
 	CNF = "cnf", "conference-room", T, Free;
 	SPR = "spr", "spare-room", I, Constrained, color: Color::Violet;
-	RUM = "rum", "rumpus-room", I, Free;
-	DRF = "drf", "drafting-room", I, Free;
+	RUM = "rum", "rumpus-room", I, Free, cost: 1;
+	DRF = "drf", "drafting-room", I, Free, cost: 2;
 	WOR = "wor", "workshop", I, Free;
 	PAR = "par", "parlour", L, Constrained, color: Color::Red;
 	BIL = "bil", "billiard-room", L, Free;
 	NOO = "noo", "nook", L, Free;
-	MUS = "mus", "music-room", L, Free;
+	MUS = "mus", "music-room", L, Free, cost: 2;
 	TRO = "tro", "trophy-room", L, Free;
-	PAN = "pan", "pantry", L, Free;
-	OFF = "off", "office", L, Free;
+	PAN = "pan", "pantry", L, Free, cost: 1;
+	OFF = "off", "office", L, Free, cost: 2;
 	LIB = "lib", "library", L, Free;
-	LAB = "lab", "laboratory", L, Free;
+	LAB = "lab", "laboratory", L, Free, cost: 1;
 	CLO = "clo", "closet", D, Constrained, color: Color::Red;
 	STU = "stu", "study", D, Free;
-	WLK = "wlk", "walk-in-closet", D, Free;
-	ATT = "att", "attic", D, Free;
+	WLK = "wlk", "walk-in-closet", D, Free, cost: 1;
+	ATT = "att", "attic", D, Free, cost: 3;
 	STO = "sto", "storeroom", D, Free;
 	WCL = "wcl", "wine-cellar", D, Free;
-	VAU = "vau", "vault", D, Free;
+	VAU = "vau", "vault", D, Free, cost: 3;
 	UTI = "uti", "utility-closet", D, Free;
 	CCK = "cck", "coat-check", D, Free;
 	MRM = "mrm", "mail-room", D, Free;
@@ -210,6 +214,21 @@ pub fn position_ok(p: PieceId, pos: Pos) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn costs() {
+		let total: u32 = PieceId::all().map(|p| p.def().cost as u32).sum();
+		assert_eq!(total, 29);
+		assert_eq!(
+			(
+				ROT.def().cost,
+				VAU.def().cost,
+				ENT.def().cost,
+				OBS.def().cost
+			),
+			(3, 3, 0, 1)
+		);
+	}
 
 	#[test]
 	fn roster() {

@@ -311,6 +311,16 @@ fn rotations(
 	out
 }
 
+/// The gems spent rotating `piece`, offered as `offered`, to `placed`, in
+/// the open draft; 0 if `placed` isn't one of its rotations.
+pub fn rotation_gems(state: &State, piece: PieceId, offered: Dirs, placed: Dirs) -> u32 {
+	let Some(d) = &state.draft else { return 0 };
+	rotations(state, d.cell, d.from, piece, offered)
+		.into_iter()
+		.find(|&(o, _)| o == placed)
+		.map_or(0, |(_, g)| g)
+}
+
 /// Advice on each option of a draw, looking fits up in `fits` (as from
 /// [`check`]) and checking any not there.
 pub fn advise(
@@ -385,31 +395,117 @@ pub enum Recommendation {
 	},
 }
 
-/// The best course. Normally, the option keeping the grid solvable with
-/// the highest priority, less `gem_weight` per gem spent rotating (see
-/// [`gem_weight`]); or, if
-/// none does, a redraw. When fishing for `fish` (a piece valuable enough to
-/// redraw for, which could keep the grid solvable here), it's taken if
-/// offered, and otherwise a redraw is better, unless something of at least
-/// [`FISH_UNLESS_PRIORITY`] is offered.
-pub fn recommend(
-	advice: &[OptionAdvice],
-	fish: Option<PieceId>,
-	gem_weight: f64,
-) -> Recommendation {
+/// How many of the pieces still needed which cost gems to keep enough
+/// gems for.
+pub const RESERVE_PIECES: usize = 2;
+
+/// Each gem an option would take from the reserve counts this many steps
+/// of priority against it.
+pub const RESERVE_WEIGHT: f64 = 3.0;
+
+/// With the bracelet, a gem spent rotating counts this many steps of
+/// priority.
+pub const BRACELET_GEM_WEIGHT: f64 = 0.5;
+
+/// What gems mean when weighing a draw's options.
+#[derive(Clone, Debug)]
+pub struct Gems {
+	/// Gems the player has, by their counts.
+	pub have: i32,
+	pub bracelet: bool,
+	/// Steps of priority a gem spent counts as.
+	pub weight: f64,
+	/// Pieces still needed which cost gems, soonest first.
+	pub upcoming: Vec<PieceId>,
+}
+
+impl Gems {
+	/// From the state, with the pieces in the order they're expected
+	/// (from a plan; any not in it go last, by priority).
+	pub fn new(state: &State, plan_order: &[PieceId]) -> Gems {
+		let bracelet = state.resources.bracelet;
+		let needed = |p: &PieceId| {
+			!state.grid.has(*p)
+				&& p.def().cost > 0
+				&& (HARD_RULE_PIECES.contains(p) || priority(*p) >= 1.0)
+		};
+		let mut upcoming: Vec<PieceId> = plan_order.iter().copied().filter(needed).collect();
+		let mut rest: Vec<PieceId> = PieceId::pool()
+			.filter(|p| needed(p) && !upcoming.contains(p))
+			.collect();
+		rest.sort_by(|a, b| priority(*b).total_cmp(&priority(*a)));
+		upcoming.extend(rest);
+		Gems {
+			have: state.resources.get("gems"),
+			bracelet,
+			weight: if bracelet {
+				BRACELET_GEM_WEIGHT
+			} else {
+				gem_weight(state.grid.len())
+			},
+			upcoming,
+		}
+	}
+
+	/// What taking `piece`, rotated for `rotate` gems, costs.
+	pub fn spend(&self, piece: PieceId, rotate: u32) -> i32 {
+		rotate as i32
+			+ if self.bracelet {
+				0
+			} else {
+				piece.def().cost as i32
+			}
+	}
+
+	/// The gems to keep for the next needed pieces (other than `piece`, if
+	/// given), and those pieces.
+	pub fn reserve(&self, piece: Option<PieceId>) -> (i32, Vec<PieceId>) {
+		if self.bracelet {
+			return (0, Vec::new());
+		}
+		let next: Vec<PieceId> = self
+			.upcoming
+			.iter()
+			.copied()
+			.filter(|&p| Some(p) != piece)
+			.take(RESERVE_PIECES)
+			.collect();
+		(next.iter().map(|p| p.def().cost as i32).sum(), next)
+	}
+
+	/// How much spending `spend` gems on `piece` counts against it, in
+	/// steps of priority.
+	fn penalty(&self, piece: PieceId, spend: i32) -> f64 {
+		let (reserve, _) = self.reserve(Some(piece));
+		let short_before = (reserve - self.have).max(0);
+		let short_after = (reserve - (self.have - spend)).max(0);
+		self.weight * spend as f64 + RESERVE_WEIGHT * (short_after - short_before) as f64
+	}
+}
+
+/// The best course. Options which can't be afforded, by the player's
+/// counts, are set aside. Normally, it's the option keeping the grid
+/// solvable with the highest priority, less what the gems it costs count
+/// for (see [`Gems`]); or, if none does, a redraw. When fishing for `fish`
+/// (a piece valuable enough to redraw for, which could keep the grid
+/// solvable here), it's taken if offered, and otherwise a redraw is better,
+/// unless something of at least [`FISH_UNLESS_PRIORITY`] is offered. There's
+/// no fishing for a piece the player can't afford.
+pub fn recommend(advice: &[OptionAdvice], fish: Option<PieceId>, gems: &Gems) -> Recommendation {
 	let solvable = || {
 		advice
 			.iter()
 			.flat_map(|a| a.choices.iter().map(move |&(d, g, f)| (a.piece, d, g, f)))
-			.filter(|&(.., f)| f == Fit::Solvable)
+			.filter(|&(p, _, g, f)| f == Fit::Solvable && gems.spend(p, g) <= gems.have)
 	};
-	let score = |x: &(PieceId, Dirs, u32, Fit)| priority(x.0) - gem_weight * x.2 as f64;
+	let score =
+		|x: &(PieceId, Dirs, u32, Fit)| priority(x.0) - gems.penalty(x.0, gems.spend(x.0, x.2));
 	let best = solvable()
 		.max_by(|a, b| score(a).total_cmp(&score(b)).then(b.2.cmp(&a.2)))
 		.map(|(p, d, g, _)| (p, d, g));
 	let take =
 		|(piece, dirs, gems): (PieceId, Dirs, u32)| Recommendation::Take { piece, dirs, gems };
-	let Some(target) = fish else {
+	let Some(target) = fish.filter(|&t| gems.spend(t, 0) <= gems.have) else {
 		return best.map_or(Recommendation::Redraw, take);
 	};
 	if let Some(hit) = solvable().filter(|x| x.0 == target).min_by_key(|x| x.2) {

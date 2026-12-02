@@ -32,11 +32,16 @@ pub struct Draft {
 	pub draws: Vec<DrawOptions>,
 }
 
+const GEMS: usize = 2;
+
 /// Counts of resources, as the player last said. They help weigh choices,
 /// but never rule anything out, since they may be out of date.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Resources {
 	pub counts: [i32; 5],
+	/// Whether the player has the bracelet: then pieces cost no gems, and
+	/// gems are only good for rotating options.
+	pub bracelet: bool,
 }
 
 impl Resources {
@@ -585,12 +590,33 @@ impl State {
 				src
 			}
 		};
+		// What it costs: the piece, unless the player has the bracelet; and
+		// within a draft, rotating it from how it was drawn.
+		let cost = if self.resources.bracelet {
+			0
+		} else {
+			piece.def().cost as i32
+		};
+		let drawn = self.draft.as_ref().and_then(|d| {
+			d.draws
+				.last()?
+				.iter()
+				.flatten()
+				.find(|(p, _)| *p == piece)
+				.copied()
+		});
+		let rotating = drawn.map_or(0, |(_, offered)| {
+			let placed = if piece == ROT { offered } else { dirs };
+			crate::draft::rotation_gems(self, piece, offered, placed) as i32
+		});
 		let route = self.batch(|s| {
 			let route = if s.player.pos != source {
 				Some(s.move_to(source)?)
 			} else {
 				None
 			};
+			let gems = &mut s.resources.counts[GEMS];
+			*gems = (*gems - cost - rotating).max(0);
 			s.grid.set(
 				pos,
 				Cell {

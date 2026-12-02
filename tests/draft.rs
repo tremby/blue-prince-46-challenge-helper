@@ -16,6 +16,17 @@ fn d(s: &str) -> Dirs {
 	Dirs::parse(s).unwrap()
 }
 
+/// Gems for advice: `have` of them, each counting as `weight` steps, and
+/// nothing to keep any for.
+fn gems(have: i32, weight: f64) -> draft::Gems {
+	draft::Gems {
+		have,
+		bracelet: false,
+		weight,
+		upcoming: Vec::new(),
+	}
+}
+
 fn words(s: &str) -> Vec<String> {
 	s.split_whitespace().map(String::from).collect()
 }
@@ -90,7 +101,7 @@ fn checks_and_advice() {
 	let rots: Vec<(Dirs, u32)> = advice[0].choices.iter().map(|&(d, g, _)| (d, g)).collect();
 	assert_eq!(rots, [(d("SW"), 0), (d("ES"), 1)]);
 	// obs, the top priority, as offered if that keeps it solvable.
-	let rec = draft::recommend(&advice, Some(pieces::OBS), 1.0);
+	let rec = draft::recommend(&advice, Some(pieces::OBS), &gems(5, 1.0));
 	assert!(
 		matches!(
 			rec,
@@ -109,7 +120,7 @@ fn gems_worth_more_early() {
 	assert_eq!(draft::gem_weight(5), 2.0);
 	assert_eq!(draft::gem_weight(25), 1.5);
 	assert_eq!(draft::gem_weight(40), 1.0);
-	// Rotating lab (1.5) for a gem against stu (0) as offered: worth it late,
+	// Rotating cck (2) for a gem against stu (0) as offered: worth it late,
 	// not early.
 	let advice = vec![
 		draft::OptionAdvice {
@@ -117,16 +128,107 @@ fn gems_worth_more_early() {
 			choices: vec![(d("S"), 0, Fit::Solvable)],
 		},
 		draft::OptionAdvice {
-			piece: pieces::LAB,
-			choices: vec![(d("SW"), 0, Fit::Unsolvable), (d("ES"), 1, Fit::Solvable)],
+			piece: pieces::CCK,
+			choices: vec![(d("S"), 0, Fit::Unsolvable), (d("W"), 1, Fit::Solvable)],
 		},
 	];
-	let take = |w| match draft::recommend(&advice, None, w) {
+	let take = |w| match draft::recommend(&advice, None, &gems(5, w)) {
 		Recommendation::Take { piece, .. } => piece,
 		r => panic!("{r:?}"),
 	};
 	assert_eq!(take(draft::gem_weight(5)), pieces::STU);
-	assert_eq!(take(draft::gem_weight(40)), pieces::LAB);
+	assert_eq!(take(draft::gem_weight(40)), pieces::CCK);
+}
+
+#[test]
+fn paying_for_pieces() {
+	let opt = |piece, dirs: &str, rotate, fit| draft::OptionAdvice {
+		piece,
+		choices: vec![(d(dirs), rotate, fit)],
+	};
+	let stu = opt(pieces::STU, "S", 0, Fit::Solvable);
+	let gar = opt(pieces::GAR, "S", 0, Fit::Solvable);
+	let rot = opt(pieces::ROT, "NESW", 0, Fit::Solvable);
+	let rec =
+		|advice: &[draft::OptionAdvice], g: &draft::Gems| match draft::recommend(advice, None, g) {
+			Recommendation::Take { piece, .. } => piece,
+			r => panic!("{r:?}"),
+		};
+	// gar (2) costs a gem: taken if there is one.
+	assert_eq!(rec(&[stu.clone(), gar.clone()], &gems(1, 1.0)), pieces::GAR);
+	// Not if there isn't.
+	assert_eq!(rec(&[stu.clone(), gar.clone()], &gems(0, 1.0)), pieces::STU);
+	// Spending the last gem on gar is fine with nothing else to keep it for,
+	// but not when obs and boi are still needed.
+	let mut keeping = gems(1, 1.0);
+	keeping.upcoming = vec![pieces::OBS, pieces::BOI, pieces::LAB];
+	assert_eq!(keeping.reserve(None), (2, vec![pieces::OBS, pieces::BOI]));
+	assert_eq!(
+		keeping.reserve(Some(pieces::OBS)),
+		(2, vec![pieces::BOI, pieces::LAB])
+	);
+	assert_eq!(rec(&[stu.clone(), gar.clone()], &keeping), pieces::STU);
+	// Enough for both: gar again.
+	keeping.have = 3;
+	assert_eq!(rec(&[stu.clone(), gar.clone()], &keeping), pieces::GAR);
+	// rot (3) is unaffordable with 2, so set aside, even if it's the only
+	// way to keep the grid solvable.
+	keeping.have = 2;
+	assert_eq!(
+		draft::recommend(std::slice::from_ref(&rot), None, &keeping),
+		Recommendation::Redraw
+	);
+	// With the bracelet, pieces are free, nothing is kept back, and gems
+	// count for less.
+	let mut bracelet = gems(0, draft::BRACELET_GEM_WEIGHT);
+	bracelet.bracelet = true;
+	bracelet.upcoming = vec![pieces::OBS, pieces::BOI];
+	assert_eq!(bracelet.reserve(None), (0, Vec::new()));
+	assert_eq!(rec(&[stu.clone(), rot], &bracelet), pieces::ROT);
+	// Rotating still has to be paid for.
+	let gar_rotated = opt(pieces::GAR, "W", 1, Fit::Solvable);
+	assert_eq!(
+		rec(&[stu.clone(), gar_rotated.clone()], &bracelet),
+		pieces::STU
+	);
+	bracelet.have = 1;
+	assert_eq!(rec(&[stu, gar_rotated], &bracelet), pieces::GAR);
+}
+
+#[test]
+fn no_fishing_for_what_cant_be_paid() {
+	let stu = draft::OptionAdvice {
+		piece: pieces::STU,
+		choices: vec![(d("S"), 0, Fit::Solvable)],
+	};
+	assert!(matches!(
+		draft::recommend(std::slice::from_ref(&stu), Some(pieces::OBS), &gems(0, 1.0)),
+		Recommendation::Take {
+			piece: pieces::STU,
+			..
+		}
+	));
+}
+
+#[test]
+fn paid_on_placing() {
+	let mut s = State::new();
+	s.resources.counts[2] = 4;
+	// gal is free.
+	s.place(c("C2"), d("NS"), pieces::GAL, None).unwrap();
+	assert_eq!(s.resources.get("gems"), 4);
+	// obs costs one, and rotating it as drawn (SW) to ES another.
+	s.start_draft(c("C3"), None).unwrap();
+	s.record_draw(draft::parse_draw(&s, &words("obs:sw")).unwrap())
+		.unwrap();
+	s.place(c("C3"), d("ES"), pieces::OBS, None).unwrap();
+	assert_eq!(s.resources.get("gems"), 2);
+	s.undo().unwrap();
+	assert_eq!(s.resources.get("gems"), 4);
+	// With the bracelet, only the rotation.
+	s.resources.bracelet = true;
+	s.place(c("C3"), d("ES"), pieces::OBS, None).unwrap();
+	assert_eq!(s.resources.get("gems"), 3);
 }
 
 #[test]
@@ -135,7 +237,10 @@ fn redraw_when_nothing_fits() {
 		piece: pieces::STU,
 		choices: vec![(d("S"), 0, Fit::Unsolvable)],
 	}];
-	assert_eq!(draft::recommend(&advice, None, 1.0), Recommendation::Redraw);
+	assert_eq!(
+		draft::recommend(&advice, None, &gems(5, 1.0)),
+		Recommendation::Redraw
+	);
 }
 
 #[test]
@@ -147,7 +252,7 @@ fn fishing_for_obs() {
 	let stu = opt(pieces::STU, "S", Fit::Solvable);
 	// Without fishing, take what's offered.
 	assert!(matches!(
-		draft::recommend(std::slice::from_ref(&stu), None, 1.0),
+		draft::recommend(std::slice::from_ref(&stu), None, &gems(5, 1.0)),
 		Recommendation::Take {
 			piece: pieces::STU,
 			..
@@ -155,7 +260,7 @@ fn fishing_for_obs() {
 	));
 	// Fishing for obs: redraw, falling back on stu.
 	assert_eq!(
-		draft::recommend(std::slice::from_ref(&stu), Some(pieces::OBS), 1.0),
+		draft::recommend(std::slice::from_ref(&stu), Some(pieces::OBS), &gems(5, 1.0)),
 		Recommendation::Fish {
 			target: pieces::OBS,
 			fallback: Some((pieces::STU, d("S"), 0))
@@ -164,7 +269,7 @@ fn fishing_for_obs() {
 	// Unless obs is offered, or something of high priority.
 	let obs = opt(pieces::OBS, "ES", Fit::Solvable);
 	assert!(matches!(
-		draft::recommend(&[stu.clone(), obs], Some(pieces::OBS), 1.0),
+		draft::recommend(&[stu.clone(), obs], Some(pieces::OBS), &gems(5, 1.0)),
 		Recommendation::Take {
 			piece: pieces::OBS,
 			..
@@ -172,7 +277,7 @@ fn fishing_for_obs() {
 	));
 	let cck = opt(pieces::CCK, "S", Fit::Solvable);
 	assert!(matches!(
-		draft::recommend(&[stu, cck], Some(pieces::OBS), 1.0),
+		draft::recommend(&[stu, cck], Some(pieces::OBS), &gems(5, 1.0)),
 		Recommendation::Take {
 			piece: pieces::CCK,
 			..
@@ -206,6 +311,7 @@ fn repl_drafting() {
 		out.contains("Drafting C2 from C1.") && out.contains("Keeps the grid solvable:"),
 		"{out}"
 	);
+	run("res gems 3");
 	let out = run("draw stu");
 	assert!(
 		out.contains("Redraw, fishing for obs (by your counts you can't). If you can't, take stu"),
@@ -224,10 +330,25 @@ fn repl_drafting() {
 		"{out}"
 	);
 	assert!(out.contains("Take obs: place obs SW."), "{out}");
+	assert!(out.contains("That leaves 2 gems, enough for "), "{out}");
 	// Placing takes the drafted cell, and the orientation as drawn.
 	let out = run("place obs");
 	assert!(
 		out.starts_with("Placed C2 as L SW [obs (observatory)] from C1."),
 		"{out}"
 	);
+	assert!(out.contains("Paid 1 gem; 2 left."), "{out}");
+}
+
+#[test]
+fn bracelet_kept() {
+	let mut r = Repl::new();
+	let mut out = String::new();
+	r.execute("res bracelet yes", &mut out);
+	assert!(plain(&out).contains("bracelet yes"), "{out}");
+	let mut s = State::new();
+	s.resources.bracelet = true;
+	let mut t = State::new();
+	pipes::save::load_json(&mut t, &pipes::save::to_json(&s)).unwrap();
+	assert!(t.resources.bracelet);
 }

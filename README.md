@@ -135,9 +135,11 @@ places, since the other side is random.
   automatically.
   `pickups` lists them.
 - `res [<resource> <n | +n | -n> ...]` – show, set, or adjust resource counts (dice, coins, gems,
-  keys, and stars), as in `res gems 5 keys +1`.
-  They're only updated by you, so may be out of date; they'll help weigh choices, but never rule
-  anything out.
+  keys, and stars), as in `res gems 5 keys +1`, and whether you have the bracelet, as in
+  `res bracelet yes`.
+  Gems paid for pieces, and for rotating them, are taken off when placing; otherwise the counts
+  are only updated by you, so may be out of date.
+  They help weigh choices, but never rule anything out.
 - `rot [L]` – show or correct the sides `rot` can be walked into through: an L like `NE`, or one
   side if the other isn't known.
 - `dist <cell>` – the cheapest walk there, and graph distances from C1 and B8.
@@ -153,7 +155,7 @@ places, since the other side is random.
   Necessary conditions only, not a proof.
 - `verify [nodes] [seconds] [threads]` and `apply` – see below.
 - `save <file>`, `load <file>` – JSON, including order, sources, the player, `rot`'s open sides,
-  the steps picked up, and resource counts.
+  the steps picked up, and resource counts (with the bracelet).
   Older files without sources load in a legal order if there is one.
 - `help` lists everything.
 
@@ -164,6 +166,8 @@ draft is complete when a piece is placed there.
 Each draft has at least one draw: three options, each with an orientation which can be rotated
 clockwise, through the legal ones, for a gem each (free when drafting from `rot`).
 Redraws are sometimes possible.
+Some pieces cost gems, paid on committing to one (`place`), unless you have the bracelet; a draw
+may offer pieces you can't afford.
 
 The cells worth drafting at next are numbered on the grid, and listed under it, from a quick plan
 (a `verify` of up to a second, made again whenever something changes).
@@ -192,15 +196,24 @@ An option is a piece with its orientation as offered, as in `boi:nes`; the conne
 cell drafted from can be left out, and so can the orientation if only one is possible.
 `other` is a piece outside the 45, and missing options are `other`.
 Options are separated by spaces, commas, or both.
-For each option, it says whether it keeps the grid solvable as offered, and rotated (with the
-gems that costs), and recommends one: the option keeping the grid solvable with the highest
-priority, less a weight per gem; or, if none does, a redraw, saying how by your counts.
+For each option, it says what it costs, and whether it keeps the grid solvable as offered, and
+rotated (with the gems that costs), and recommends one: of those keeping the grid solvable which
+you can afford by your counts, the one with the highest priority, less a weight per gem spent; or,
+if none does, a redraw, saying how by your counts.
 Gems are scarcer early, so a gem counts as 2 steps of priority up to 15 cells filled, falling
 evenly to 1 at 35.
+Gems are also kept for the next 2 needed pieces which cost them (by the quick plan's order, then
+by priority; the advice says what's left for them): each gem spent which leaves too few for them
+counts 3 steps more.
+So rotating, or a piece of little use, is avoided when the gems are needed for those, but is still
+advised if nothing else keeps the grid solvable.
+With the bracelet, pieces cost nothing, nothing is kept back, and a gem (now only for rotating)
+counts half a step.
 
 `obs` is worth fishing for: while it's still to place, and an L in the drafted cell could keep the
 grid solvable, the advice is to redraw unless `obs` is offered, or something of priority 2 or
 more (`cck`, `gar`, `rm8`), also saying what to take if you can't.
+There's no fishing for `obs` without the gem to pay for it.
 
 While drafting, `place` takes the drafted cell and cell drafted from, so `place stu` is enough;
 a piece from the last draw takes its orientation as drawn unless given.

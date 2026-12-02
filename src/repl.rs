@@ -28,13 +28,17 @@ Commands (short forms in brackets):
   draw <option> [option] [option]
       Record a draw's three options, and get advice: whether each keeps the
       grid solvable as offered, or rotated (with the gems it costs), and
-      which to take, or whether to redraw. An option is a piece with its
+      which to take, or whether to redraw. Some pieces cost gems (unless
+      you have the bracelet); those you can't afford are set aside, and
+      gems are kept, where possible, for the next two needed pieces which
+      cost them. An option is a piece with its
       orientation as offered, as in boi:nes (the connection back can be
       left out, and so can the orientation if only one is possible), or
       'other' for a piece outside the 45; missing options are 'other'.
       Options are separated by spaces, commas, or both. While obs is still
       to place, and an L could go here, it says to redraw (fishing for obs)
-      unless obs is offered, or something of priority 2 or more.
+      unless obs is offered, or something of priority 2 or more (and if
+      you have a gem for obs).
   place [p] <cell> <piece> [dirs] [from <cell>]
       Place a piece in an empty cell. The arguments can come in any order:
       a cell is a letter and a digit, directions are N, E, S, and W (alone or
@@ -68,9 +72,11 @@ Commands (short forms in brackets):
   pickups                  List the steps picked up.
   res [<resource> <n | +n | -n> ...]
                            Show, set, or adjust resource counts (dice, coins,
-                           gems, keys, stars), as in 'res gems 5 keys +1'.
-                           They help weigh choices, but never rule anything
-                           out.
+                           gems, keys, stars), as in 'res gems 5 keys +1',
+                           and whether you have the bracelet, as in
+                           'res bracelet yes'. Gems paid for pieces and
+                           rotations come off when placing. Counts help
+                           weigh choices, but never rule anything out.
   rot [L]                  Show or correct the sides rot can be walked into
                            through: an L like NE, or one side if the other
                            isn't known. Walking out of rot changes them; when
@@ -123,6 +129,8 @@ pub struct Repl {
 	suggested: Option<(u64, Result<Vec<Suggestion>, String>)>,
 	/// What's been checked for the drafted cell, for a grid and draft.
 	fits: Option<FitsCache>,
+	/// The pieces of the last quick plan, in order: what's expected next.
+	plan_order: Vec<PieceId>,
 }
 
 impl Default for Repl {
@@ -325,6 +333,7 @@ impl Repl {
 			pending: None,
 			suggested: None,
 			fits: None,
+			plan_order: Vec::new(),
 			width: 80,
 		}
 	}
@@ -528,7 +537,9 @@ impl Repl {
 			));
 		}
 		let (pos, piece) = (cell.unwrap(), piece.unwrap());
+		let gems_before = self.state.resources.get("gems");
 		let (src, route) = self.state.place(pos, dirs, piece, source)?;
+		let paid = gems_before - self.state.resources.get("gems");
 		let dirs = self.state.grid.dirs(pos);
 		let t = dirs.cell_type().map_or("?".into(), |t| t.to_string());
 		let _ = write!(
@@ -548,6 +559,14 @@ impl Repl {
 		let _ = writeln!(out);
 		if let Some(r) = route {
 			let _ = writeln!(out, "{}", walked(&r));
+		}
+		if paid > 0 {
+			let left = self.state.resources.get("gems");
+			let _ = writeln!(
+				out,
+				"Paid {paid} gem{}; {left} left.",
+				if paid == 1 { "" } else { "s" }
+			);
 		}
 		self.cmd_show(&[], out)
 	}
@@ -745,7 +764,10 @@ impl Repl {
 			};
 			let v = search::verify(&self.state.grid, self.state.player, limits);
 			match (v.plan, v.result.outcome) {
-				(Some(plan), _) => Ok(draft::suggestions(&plan, 3)),
+				(Some(plan), _) => {
+					self.plan_order = plan.steps.iter().filter_map(|st| st.occ.piece()).collect();
+					Ok(draft::suggestions(&plan, 3))
+				}
 				(None, Outcome::Unsat) => Err("No way to complete the grid from here.".into()),
 				(None, Outcome::Sat(_)) => Err(v.result.note),
 				(None, Outcome::Unknown) => {
@@ -921,6 +943,15 @@ impl Repl {
 			Fit::Unsolvable => "makes it unsolvable",
 			Fit::Unknown => "undecided (most likely unsolvable)",
 		};
+		let gems = draft::Gems::new(&self.state, &self.plan_order);
+		let afford = |piece: PieceId, rotate: u32| {
+			let spend = gems.spend(piece, rotate);
+			if spend > gems.have {
+				", but you can't afford it by your counts"
+			} else {
+				""
+			}
+		};
 		let mut advice_iter = advice.iter();
 		for (i, opt) in options.iter().enumerate() {
 			let line = match opt {
@@ -930,17 +961,23 @@ impl Repl {
 					let parts: Vec<String> = a
 						.choices
 						.iter()
-						.map(|&(d, gems, f)| match gems {
-							0 if d == a.choices[0].0 => format!("{} as offered {}", d, fit_str(f)),
-							0 => format!("rotated to {d}, free from rot, {}", fit_str(f)),
-							g => format!(
-								"rotated to {d} ({g} gem{}) {}",
-								if g == 1 { "" } else { "s" },
-								fit_str(f)
-							),
+						.map(|&(d, g, f)| {
+							let how = match g {
+								0 if d == a.choices[0].0 => format!("{d} as offered"),
+								0 => format!("rotated to {d}, free from rot,"),
+								g => format!(
+									"rotated to {d} ({g} gem{})",
+									if g == 1 { "" } else { "s" }
+								),
+							};
+							format!("{how} {}{}", fit_str(f), afford(a.piece, g))
 						})
 						.collect();
-					format!("{}: {}", a.piece, parts.join("; "))
+					let cost = match (gems.bracelet, a.piece.def().cost) {
+						(true, _) | (_, 0) => String::new(),
+						(false, c) => format!(" (costs {c} gem{})", if c == 1 { "" } else { "s" }),
+					};
+					format!("{}{cost}: {}", a.piece, parts.join("; "))
 				}
 			};
 			let _ = writeln!(out, "  {}. {line}", i + 1);
@@ -968,7 +1005,8 @@ impl Repl {
 		} else {
 			format!(", with {}", ways.join(", or "))
 		};
-		let _ = match draft::recommend(&advice, fish, draft::gem_weight(self.state.grid.len())) {
+		let rec = draft::recommend(&advice, fish, &gems);
+		let _ = match rec {
 			Recommendation::Take { piece, dirs, gems } => {
 				writeln!(out, "{}.", capitalize(&take_str(piece, dirs, gems)))
 			}
@@ -985,6 +1023,28 @@ impl Repl {
 				writeln!(out, "Redraw, fishing for {target}{by_counts}. {otherwise}")
 			}
 		};
+		// Gems kept for the next needed pieces, besides any piece to take.
+		let (taking, left) = match rec {
+			Recommendation::Take { piece, gems: g, .. } => {
+				(Some(piece), gems.have - gems.spend(piece, g))
+			}
+			_ => (None, gems.have),
+		};
+		let (reserve, for_pieces) = gems.reserve(taking);
+		if reserve > 0 {
+			let names: Vec<&str> = for_pieces.iter().map(|p| p.short()).collect();
+			let names = names.join(" and ");
+			let count = format!("{left} gem{}", if left == 1 { "" } else { "s" });
+			let lead = match taking {
+				Some(_) => format!("That leaves {count}"),
+				None => format!("You have {count}"),
+			};
+			let _ = if left >= reserve {
+				writeln!(out, "{lead}, enough for {names} ({reserve}).")
+			} else {
+				writeln!(out, "{lead}, short of the {reserve} for {names}.")
+			};
+		}
 		Ok(())
 	}
 
@@ -1283,15 +1343,28 @@ impl Repl {
 			.zip(self.state.resources.counts)
 			.map(|(name, n)| format!("{name} {n}"))
 			.collect();
-		format!("Resources: {}.", parts.join(", "))
+		let bracelet = if self.state.resources.bracelet {
+			"yes"
+		} else {
+			"no"
+		};
+		format!("Resources: {}; bracelet {bracelet}.", parts.join(", "))
 	}
 
 	fn cmd_res(&mut self, args: &[String], out: Out) -> CmdResult {
 		if !args.len().is_multiple_of(2) {
-			return Err("Usage: res [<resource> <n | +n | -n> ...]".into());
+			return Err("Usage: res [<resource> <n | +n | -n> | bracelet <yes | no> ...]".into());
 		}
 		let mut r = self.state.resources;
 		for pair in args.chunks(2) {
+			if pair[0].eq_ignore_ascii_case("bracelet") {
+				r.bracelet = match pair[1].to_ascii_lowercase().as_str() {
+					"yes" | "y" | "on" | "1" | "true" => true,
+					"no" | "n" | "off" | "0" | "false" => false,
+					v => return Err(format!("The bracelet is 'yes' or 'no', not {v:?}.")),
+				};
+				continue;
+			}
 			let i = Resources::index(&pair[0])?;
 			let n: i32 = pair[1]
 				.parse()

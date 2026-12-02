@@ -16,7 +16,7 @@ struct SaveFile {
 	/// Steps picked up, in order.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pickups: Vec<SavedPickup>,
-	/// Resource counts by name.
+	/// Resource counts by name, and "bracelet": 1 if the player has it.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	resources: BTreeMap<String, i32>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,6 +120,12 @@ pub fn to_json(state: &State) -> String {
 			.zip(state.resources.counts)
 			.filter(|&(_, n)| n != 0)
 			.map(|(name, n)| (name.to_string(), n))
+			.chain(
+				state
+					.resources
+					.bracelet
+					.then(|| ("bracelet".to_string(), 1)),
+			)
 			.collect(),
 	};
 	serde_json::to_string_pretty(&file).unwrap()
@@ -187,7 +193,11 @@ pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
 	};
 	let mut resources = Resources::default();
 	for (name, &n) in &file.resources {
-		resources.counts[Resources::index(name)?] = n;
+		if name == "bracelet" {
+			resources.bracelet = n != 0;
+		} else {
+			resources.counts[Resources::index(name)?] = n;
+		}
 	}
 	let mut fresh = State::new();
 	fresh.load_placements(&placements)?;
