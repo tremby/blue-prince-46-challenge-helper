@@ -377,14 +377,18 @@ fn fishing_for_steps() {
 	s.start_draft(c("C2"), None).unwrap();
 	let cands = draft::candidates(&s, c("C2"), c("C1"));
 	let mut fits = draft::check(&s.grid, c("C2"), c("C1"), &cands);
-	// With steps to spare, obs; with few, pieces giving steps.
+	// With steps to spare, obs; with few, obs first (for cheap redraws),
+	// then pieces giving steps; with fewer still, only those.
 	let fish = draft::fishing(&s, &fits, 20);
 	assert_eq!(fish.targets, [pieces::OBS]);
 	let fish = draft::fishing(&s, &fits, 4);
+	assert_eq!(fish.targets.first(), Some(&pieces::OBS), "{fish:?}");
 	assert!(fish.targets.contains(&pieces::SPR), "{fish:?}");
 	assert!(fish.targets.contains(&pieces::PAN), "{fish:?}");
-	assert!(!fish.targets.contains(&pieces::OBS), "{fish:?}");
 	assert_eq!(fish.unless, None);
+	let fish = draft::fishing(&s, &fits, 2);
+	assert!(!fish.targets.contains(&pieces::OBS), "{fish:?}");
+	assert!(fish.targets.contains(&pieces::SPR), "{fish:?}");
 	fits.clear();
 	assert!(draft::fishing(&s, &fits, 4).targets.is_empty());
 
@@ -393,7 +397,7 @@ fn fishing_for_steps() {
 		choices: vec![(d(dirs), 0, Fit::Solvable)],
 	};
 	let steps = draft::Fishing {
-		targets: vec![pieces::SPR, pieces::PAN],
+		targets: vec![pieces::OBS, pieces::SPR, pieces::PAN],
 		unless: None,
 	};
 	// Steps matter more than cck when they're low.
@@ -416,6 +420,18 @@ fn fishing_for_steps() {
 		),
 		Recommendation::Take {
 			piece: pieces::SPR,
+			..
+		}
+	));
+	// obs comes first, though it costs a gem and spr doesn't.
+	assert!(matches!(
+		draft::recommend(
+			&[opt(pieces::SPR, "NS"), opt(pieces::OBS, "ES")],
+			&steps,
+			&gems(5, 2.0)
+		),
+		Recommendation::Take {
+			piece: pieces::OBS,
 			..
 		}
 	));

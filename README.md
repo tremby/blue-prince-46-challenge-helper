@@ -112,6 +112,8 @@ Between equally cheap routes, the one leaving the elevator up is taken, since th
 
 The first time you walk into `spr`, you get as many steps as there are filled cells, the fixed ones
 and `spr` itself included; that's added automatically.
+Running out of steps ends the game, except on the step into `spr`, which may take them to 0; a walk
+which runs out on the way to `spr` gets no bonus.
 Other steps picked up are recorded with `pickup`.
 
 `rot` is an X as far as the rules and the search go, but at any moment it can only be walked into
@@ -214,8 +216,11 @@ counts half a step.
 grid solvable, the advice is to redraw unless `obs` is offered, or something of priority 2 or
 more (`cck`, `gar`, `rm8`), also saying what to take if you can't.
 When steps are critically low (you have fewer than 5, or the quick plan expects to go below 5),
-it fishes instead for pieces which give steps, or could: `spr`, `pan`, `din`, `lok`, and `pol`.
-Then, unless one is offered, it's a redraw whatever else is.
+it fishes for `obs` first (its cheap redraws make fishing for steps easier next time), and then
+for pieces which give steps, or could: `spr`, `pan`, `din`, `lok`, and `pol`.
+Below 3, it's only the latter.
+Then, unless one is offered (the first in that order, if several are), it's a redraw whatever
+else is.
 In either case, only pieces still to place which could keep the grid solvable in the drafted cell
 are fished for, and only with the gems to pay for them.
 Dice aren't kept back: any redraw advised is worth one.

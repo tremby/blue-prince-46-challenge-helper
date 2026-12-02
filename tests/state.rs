@@ -283,6 +283,29 @@ fn spr_bonus_on_first_entry() {
 	assert_eq!((s.player.steps, s.pickups.len()), (60, 0));
 }
 
+/// Walking into spr may take steps to 0, but running out before then ends
+/// the game, so there's no bonus.
+#[test]
+fn spr_reached_on_last_step() {
+	let mut s = placed(&[
+		("C2", "NS", "gal"),
+		("D1", "WN", "lab"),
+		("D2", "SN", "spr"),
+	]);
+	s.move_to(c("C2")).unwrap();
+	// C2, C1, D1, D2: 3 steps.
+	s.set_steps(3);
+	s.move_to(c("D2")).unwrap();
+	assert!(s.player.spr_entered);
+	// 0 left on reaching spr, then 6 from its bonus.
+	assert_eq!(s.player.steps, 6);
+	s.undo().unwrap();
+	s.set_steps(2);
+	let _ = s.move_to(c("D2"));
+	assert!(!s.player.spr_entered);
+	assert!(s.player.steps < 1);
+}
+
 #[test]
 fn pickups_recorded_and_saved() {
 	let mut s = placed(&[("C2", "NS", "spr")]);

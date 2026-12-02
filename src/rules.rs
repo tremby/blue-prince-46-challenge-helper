@@ -523,16 +523,24 @@ impl Player {
 	/// Walk `route` on `grid`: spend the steps, and pick up spr's bonus on
 	/// first walking into it, as many steps as there are filled cells
 	/// (fixed ones and spr itself included). Returns the bonus.
+	///
+	/// Running out of steps ends the game, except on the step into spr,
+	/// which may take them to 0. So there's no bonus if the walk runs out
+	/// on the way to spr: the player never gets there.
 	pub fn walk(&mut self, grid: &Grid, route: &Route) -> u32 {
+		let start = self.steps;
 		self.pos = route.path.last().map_or(self.pos, |&(p, _)| p);
 		self.steps -= route.steps as i32;
 		self.bal_entries += route.bal_entries;
 		self.elevator = route.elevator;
 		self.rot = route.rot;
-		let enters_spr = grid
+		let reaches_spr = grid
 			.find(SPR)
-			.is_some_and(|spr| route.path[1..].iter().any(|&(p, _)| p == spr));
-		if enters_spr && !self.spr_entered {
+			.and_then(|spr| (1..route.path.len()).find(|&i| route.path[i].0 == spr));
+		let survives = |i: usize| {
+			start - route.steps_at[i] as i32 >= 0 && start - route.steps_at[i - 1] as i32 >= 1
+		};
+		if !self.spr_entered && reaches_spr.is_some_and(survives) {
 			self.spr_entered = true;
 			let bonus = grid.len() as u32;
 			self.steps += bonus as i32;
@@ -646,6 +654,8 @@ pub struct Route {
 	pub steps: u32,
 	pub bal_entries: u32,
 	pub path: Vec<(Pos, Hop)>,
+	/// Steps spent on reaching each position in `path`.
+	pub steps_at: Vec<u32>,
 	pub elevator: Elevator,
 	/// rot's open sides afterwards.
 	pub rot: Dirs,
@@ -784,9 +794,11 @@ impl Routes {
 		let (end, node) = self.best_state(dest)?;
 		let (_, elevator, rot) = state_of(end);
 		let mut path = Vec::new();
+		let mut steps_at = Vec::new();
 		let mut cur = end;
 		loop {
 			let n = self.nodes[cur].unwrap();
+			steps_at.push(n.steps);
 			match n.prev {
 				Some((prev, how)) => {
 					path.push((state_of(cur).0, how));
@@ -800,11 +812,13 @@ impl Routes {
 			}
 		}
 		path.reverse();
+		steps_at.reverse();
 		Some(Route {
 			weight: node.weight,
 			steps: node.steps,
 			bal_entries: node.bals,
 			path,
+			steps_at,
 			elevator,
 			rot,
 		})

@@ -382,10 +382,15 @@ pub const STEP_PIECES: [PieceId; 5] = [SPR, PAN, DIN, LOK, POL];
 /// plan expects to go below it. Provisional.
 pub const CRITICAL_STEPS: i32 = 5;
 
+/// Below this many steps (now or by the plan), only steps matter: not
+/// even obs, whose cheap redraws would otherwise help fish for them.
+pub const DESPERATE_STEPS: i32 = 3;
+
 /// Pieces worth redrawing for, and what's worth taking instead.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fishing {
-	/// Pieces which, if offered, are taken over anything else.
+	/// Pieces which, if offered, are taken over anything else, earlier ones
+	/// first.
 	pub targets: Vec<PieceId>,
 	/// When none is offered, an option of at least this priority is taken
 	/// instead of redrawing; with `None`, nothing is.
@@ -406,15 +411,18 @@ pub fn could_fit(fits: &[(Candidate, Fit)], piece: PieceId) -> bool {
 
 /// What's worth redrawing for, given the feasibility checks for the drafted
 /// cell, and the fewest steps the player has or is expected to have (from
-/// the plan). With steps critically low, it's any piece which gives steps,
-/// or could, whatever else is offered. Otherwise it's obs, unless
-/// something of [`FISH_UNLESS_PRIORITY`] is offered. Only pieces still to
-/// place, which could keep the grid solvable here, count.
+/// the plan). With steps critically low, it's obs (its cheap redraws make
+/// fishing for steps easier later) and then any piece which gives steps,
+/// or could, whatever else is offered; with steps lower still, only the
+/// latter. Otherwise it's obs, unless something of
+/// [`FISH_UNLESS_PRIORITY`] is offered. Only pieces still to place, which
+/// could keep the grid solvable here, count.
 pub fn fishing(state: &State, fits: &[(Candidate, Fit)], lowest_steps: i32) -> Fishing {
 	let open = |p: &PieceId| !state.grid.has(*p) && could_fit(fits, *p);
 	if lowest_steps < CRITICAL_STEPS {
+		let obs = (lowest_steps >= DESPERATE_STEPS).then_some(OBS);
 		Fishing {
-			targets: STEP_PIECES.iter().copied().filter(open).collect(),
+			targets: obs.into_iter().chain(STEP_PIECES).filter(open).collect(),
 			unless: None,
 		}
 	} else {
@@ -537,7 +545,7 @@ impl Gems {
 /// counts, are set aside. Normally, it's the option keeping the grid
 /// solvable with the highest priority, less what the gems it costs count
 /// for (see [`Gems`]); or, if none does, a redraw. When fishing (see
-/// [`Fishing`]), the best of the targets offered is taken, and if none is,
+/// [`Fishing`]), the first of the targets offered is taken, and if none is,
 /// a redraw is better, unless something of high enough priority is
 /// offered. There's no fishing for pieces the player can't afford.
 pub fn recommend(advice: &[OptionAdvice], fish: &Fishing, gems: &Gems) -> Recommendation {
@@ -563,10 +571,11 @@ pub fn recommend(advice: &[OptionAdvice], fish: &Fishing, gems: &Gems) -> Recomm
 	if targets.is_empty() {
 		return best.map_or(Recommendation::Redraw, take);
 	}
+	let rank = |p: PieceId| targets.iter().position(|&t| t == p);
 	let hit = solvable()
-		.filter(|x| targets.contains(&x.0))
-		.max_by(|a, b| score(a).total_cmp(&score(b)).then(b.2.cmp(&a.2)));
-	if let Some((p, d, g, _)) = hit {
+		.filter_map(|x| Some((rank(x.0)?, x)))
+		.min_by_key(|&(r, x)| (r, x.2));
+	if let Some((_, (p, d, g, _))) = hit {
 		return take((p, d, g));
 	}
 	match (best, fish.unless) {

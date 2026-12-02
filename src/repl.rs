@@ -39,8 +39,9 @@ Commands (short forms in brackets):
       to place, and an L could go here, it says to redraw (fishing for obs)
       unless obs is offered, or something of priority 2 or more (and if
       you have a gem for obs). With steps critically low (under 5, now or
-      by the plan), it fishes instead for pieces giving steps (spr, pan,
-      din, lok, pol) which could go here, whatever else is offered.
+      by the plan), it fishes for obs and then pieces giving steps (spr,
+      pan, din, lok, pol) which could go here, whatever else is offered;
+      under 3, only the latter.
   place [p] <cell> <piece> [dirs] [from <cell>]
       Place a piece in an empty cell. The arguments can come in any order:
       a cell is a letter and a digit, directions are N, E, S, and W (alone or
