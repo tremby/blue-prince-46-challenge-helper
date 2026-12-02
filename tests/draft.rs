@@ -90,7 +90,7 @@ fn checks_and_advice() {
 	let rots: Vec<(Dirs, u32)> = advice[0].choices.iter().map(|&(d, g, _)| (d, g)).collect();
 	assert_eq!(rots, [(d("SW"), 0), (d("ES"), 1)]);
 	// obs, the top priority, as offered if that keeps it solvable.
-	let rec = draft::recommend(&advice, Some(pieces::OBS));
+	let rec = draft::recommend(&advice, Some(pieces::OBS), 1.0);
 	assert!(
 		matches!(
 			rec,
@@ -105,12 +105,37 @@ fn checks_and_advice() {
 }
 
 #[test]
+fn gems_worth_more_early() {
+	assert_eq!(draft::gem_weight(5), 2.0);
+	assert_eq!(draft::gem_weight(25), 1.5);
+	assert_eq!(draft::gem_weight(40), 1.0);
+	// Rotating lab (1.5) for a gem against stu (0) as offered: worth it late,
+	// not early.
+	let advice = vec![
+		draft::OptionAdvice {
+			piece: pieces::STU,
+			choices: vec![(d("S"), 0, Fit::Solvable)],
+		},
+		draft::OptionAdvice {
+			piece: pieces::LAB,
+			choices: vec![(d("SW"), 0, Fit::Unsolvable), (d("ES"), 1, Fit::Solvable)],
+		},
+	];
+	let take = |w| match draft::recommend(&advice, None, w) {
+		Recommendation::Take { piece, .. } => piece,
+		r => panic!("{r:?}"),
+	};
+	assert_eq!(take(draft::gem_weight(5)), pieces::STU);
+	assert_eq!(take(draft::gem_weight(40)), pieces::LAB);
+}
+
+#[test]
 fn redraw_when_nothing_fits() {
 	let advice = vec![draft::OptionAdvice {
 		piece: pieces::STU,
 		choices: vec![(d("S"), 0, Fit::Unsolvable)],
 	}];
-	assert_eq!(draft::recommend(&advice, None), Recommendation::Redraw);
+	assert_eq!(draft::recommend(&advice, None, 1.0), Recommendation::Redraw);
 }
 
 #[test]
@@ -122,7 +147,7 @@ fn fishing_for_obs() {
 	let stu = opt(pieces::STU, "S", Fit::Solvable);
 	// Without fishing, take what's offered.
 	assert!(matches!(
-		draft::recommend(std::slice::from_ref(&stu), None),
+		draft::recommend(std::slice::from_ref(&stu), None, 1.0),
 		Recommendation::Take {
 			piece: pieces::STU,
 			..
@@ -130,7 +155,7 @@ fn fishing_for_obs() {
 	));
 	// Fishing for obs: redraw, falling back on stu.
 	assert_eq!(
-		draft::recommend(std::slice::from_ref(&stu), Some(pieces::OBS)),
+		draft::recommend(std::slice::from_ref(&stu), Some(pieces::OBS), 1.0),
 		Recommendation::Fish {
 			target: pieces::OBS,
 			fallback: Some((pieces::STU, d("S"), 0))
@@ -139,7 +164,7 @@ fn fishing_for_obs() {
 	// Unless obs is offered, or something of high priority.
 	let obs = opt(pieces::OBS, "ES", Fit::Solvable);
 	assert!(matches!(
-		draft::recommend(&[stu.clone(), obs], Some(pieces::OBS)),
+		draft::recommend(&[stu.clone(), obs], Some(pieces::OBS), 1.0),
 		Recommendation::Take {
 			piece: pieces::OBS,
 			..
@@ -147,7 +172,7 @@ fn fishing_for_obs() {
 	));
 	let cck = opt(pieces::CCK, "S", Fit::Solvable);
 	assert!(matches!(
-		draft::recommend(&[stu, cck], Some(pieces::OBS)),
+		draft::recommend(&[stu, cck], Some(pieces::OBS), 1.0),
 		Recommendation::Take {
 			piece: pieces::CCK,
 			..

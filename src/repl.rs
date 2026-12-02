@@ -968,7 +968,7 @@ impl Repl {
 		} else {
 			format!(", with {}", ways.join(", or "))
 		};
-		let _ = match draft::recommend(&advice, fish) {
+		let _ = match draft::recommend(&advice, fish, draft::gem_weight(self.state.grid.len())) {
 			Recommendation::Take { piece, dirs, gems } => {
 				writeln!(out, "{}.", capitalize(&take_str(piece, dirs, gems)))
 			}

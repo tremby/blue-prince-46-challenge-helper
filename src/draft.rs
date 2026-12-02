@@ -353,9 +353,13 @@ pub fn advise(
 		.collect()
 }
 
-/// Gems are counted as this many steps of priority when choosing between
-/// options. Provisional.
-pub const GEM_WEIGHT: f64 = 1.0;
+/// How many steps of priority a gem spent rotating counts as, with
+/// `filled` cells in the grid: gems are scarcer, and so worth more, early.
+/// 2 up to 15 cells, falling evenly to 1 at 35. Provisional.
+pub fn gem_weight(filled: usize) -> f64 {
+	let t = (filled as f64 - 15.0) / 20.0;
+	2.0 - t.clamp(0.0, 1.0)
+}
 
 /// When fishing for a piece, take an option keeping the grid solvable of
 /// at least this priority instead.
@@ -382,19 +386,24 @@ pub enum Recommendation {
 }
 
 /// The best course. Normally, the option keeping the grid solvable with
-/// the highest priority, less [`GEM_WEIGHT`] per gem spent rotating; or, if
+/// the highest priority, less `gem_weight` per gem spent rotating (see
+/// [`gem_weight`]); or, if
 /// none does, a redraw. When fishing for `fish` (a piece valuable enough to
 /// redraw for, which could keep the grid solvable here), it's taken if
 /// offered, and otherwise a redraw is better, unless something of at least
 /// [`FISH_UNLESS_PRIORITY`] is offered.
-pub fn recommend(advice: &[OptionAdvice], fish: Option<PieceId>) -> Recommendation {
+pub fn recommend(
+	advice: &[OptionAdvice],
+	fish: Option<PieceId>,
+	gem_weight: f64,
+) -> Recommendation {
 	let solvable = || {
 		advice
 			.iter()
 			.flat_map(|a| a.choices.iter().map(move |&(d, g, f)| (a.piece, d, g, f)))
 			.filter(|&(.., f)| f == Fit::Solvable)
 	};
-	let score = |x: &(PieceId, Dirs, u32, Fit)| priority(x.0) - GEM_WEIGHT * x.2 as f64;
+	let score = |x: &(PieceId, Dirs, u32, Fit)| priority(x.0) - gem_weight * x.2 as f64;
 	let best = solvable()
 		.max_by(|a, b| score(a).total_cmp(&score(b)).then(b.2.cmp(&a.2)))
 		.map(|(p, d, g, _)| (p, d, g));

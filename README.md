@@ -194,7 +194,9 @@ cell drafted from can be left out, and so can the orientation if only one is pos
 Options are separated by spaces, commas, or both.
 For each option, it says whether it keeps the grid solvable as offered, and rotated (with the
 gems that costs), and recommends one: the option keeping the grid solvable with the highest
-priority, less 1 per gem; or, if none does, a redraw, saying how by your counts.
+priority, less a weight per gem; or, if none does, a redraw, saying how by your counts.
+Gems are scarcer early, so a gem counts as 2 steps of priority up to 15 cells filled, falling
+evenly to 1 at 35.
 
 `obs` is worth fishing for: while it's still to place, and an L in the drafted cell could keep the
 grid solvable, the advice is to redraw unless `obs` is offered, or something of priority 2 or
