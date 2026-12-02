@@ -15,7 +15,7 @@
 
 use crate::geom::{CellType, Dirs, Pos};
 use crate::grid::{Cell, Grid, Occupant};
-use crate::pieces::{DIN, LOK, OBS, PAN, POL, PieceId, ROT, SPR};
+use crate::pieces::{DIN, LOK, OBS, PAN, POL, PieceId, RM8, ROT, SPR};
 use crate::plan::{Plan, priority};
 use crate::rules::{self, HARD_RULE_PIECES};
 use crate::search::{self, Limits, Outcome};
@@ -204,6 +204,12 @@ pub fn parse_draw(state: &State, words: &[String]) -> Result<DrawOptions, String
 			None => (token, None),
 		};
 		let piece = PieceId::resolve(name)?;
+		if piece == RM8 {
+			return Err(
+				"rm8 is never drawn: it's placed with gal's key, at a locked edge ('place rm8')."
+					.into(),
+			);
+		}
 		if piece.is_fixed() || state.grid.has(piece) {
 			return Err(format!(
 				"{piece} isn't in the pool, so it can't have been offered."

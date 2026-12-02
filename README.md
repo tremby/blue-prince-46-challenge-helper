@@ -170,6 +170,11 @@ clockwise, through the legal ones, for a gem each (free when drafting from `rot`
 Redraws are sometimes possible.
 Some pieces cost gems, paid on committing to one (`place`), unless you have the bracelet; a draw
 may offer pieces you can't afford.
+`rm8` is never drawn: it's placed with the key from `gal`, used at a locked edge pointing into
+row 8.
+So `draw` won't take it, and when it could go in the drafted cell, `draft` says to `place rm8` if
+the edge is locked.
+Whether an edge is locked isn't modelled yet.
 
 The cells worth drafting at next are numbered on the grid, and listed under it, from a quick plan
 (a `verify` of up to a second, made again whenever something changes).
@@ -214,7 +219,7 @@ counts half a step.
 
 `obs` is worth fishing for: while it's still to place, and an L in the drafted cell could keep the
 grid solvable, the advice is to redraw unless `obs` is offered, or something of priority 2 or
-more (`cck`, `gar`, `rm8`), also saying what to take if you can't.
+more (`cck` or `gar`), also saying what to take if you can't.
 When steps are critically low (you have fewer than 5, or the quick plan expects to go below 5),
 it fishes for `obs` first (its cheap redraws make fishing for steps easier next time), and then
 for pieces which give steps, or could: `spr`, `pan`, `din`, `lok`, and `pol`.

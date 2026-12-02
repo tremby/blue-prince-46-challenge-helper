@@ -5,7 +5,7 @@ use crate::checks;
 use crate::draft::{self, Candidate, Fit, Recommendation, Suggestion};
 use crate::geom::{CellType, Dir, Dirs, Pos, iter_bits};
 use crate::grid::{ENT_POS, FOU_POS, Grid, Occupant};
-use crate::pieces::{OBS, PieceId, ROT, Role, SPR, STU};
+use crate::pieces::{OBS, PieceId, RM8, ROT, Role, SPR, STU};
 use crate::plan::{self, PlanStep};
 use crate::render::{self, RESET};
 use crate::rules::{self, Elevator, Hop, Route};
@@ -315,7 +315,8 @@ fn capitalize(s: &str) -> String {
 
 fn suggestion_str(s: &Suggestion) -> String {
 	let mark = if s.important { " (matters)" } else { "" };
-	format!("{} from {} for {}{mark}", s.cell, s.from, s.piece)
+	let key = if s.piece == RM8 { " with the key" } else { "" };
+	format!("{} from {} for {}{key}{mark}", s.cell, s.from, s.piece)
 }
 
 fn arg_cell(args: &[String], usage: &str) -> Result<Pos, String> {
@@ -858,6 +859,15 @@ impl Repl {
 		if fits.is_empty() {
 			let _ = writeln!(out, "Nothing left in the pool can go here.");
 		}
+		if fits
+			.iter()
+			.any(|(c, f)| c.occ == Occupant::Piece(RM8) && *f == Fit::Solvable)
+		{
+			let _ = writeln!(
+				out,
+				"rm8 is never drawn: if this edge is locked, place it with gal's key ('place rm8')."
+			);
+		}
 	}
 
 	fn cmd_draft(&mut self, args: &[String], out: Out) -> CmdResult {
@@ -875,13 +885,18 @@ impl Repl {
 					for (i, s) in list.iter().enumerate() {
 						let _ = writeln!(
 							out,
-							"  {}. {} from {}: the plan has {} ({}) there{}.",
+							"  {}. {} from {}: the plan has {} ({}) there{}{}.",
 							i + 1,
 							s.cell,
 							s.from,
 							s.piece,
 							s.dirs,
-							if s.important { ", which matters" } else { "" }
+							if s.important { ", which matters" } else { "" },
+							if s.piece == RM8 {
+								" (placed with gal's key, if the edge is locked)"
+							} else {
+								""
+							}
 						);
 					}
 				}
