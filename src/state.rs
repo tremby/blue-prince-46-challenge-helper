@@ -15,6 +15,21 @@ struct Snapshot {
 	player: Player,
 	pickups: Vec<Pickup>,
 	resources: Resources,
+	draft: Option<Draft>,
+}
+
+/// One draw's three options: each a piece and its orientation as offered,
+/// or `None` for one outside the 45.
+pub type DrawOptions = [Option<(PieceId, Dirs)>; 3];
+
+/// A draft under way: committed to placing a piece in `cell`, from `from`,
+/// where the player stands. It's complete when a piece is placed there.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Draft {
+	pub cell: Pos,
+	pub from: Pos,
+	/// The draws so far, as recorded (recording them is optional).
+	pub draws: Vec<DrawOptions>,
 }
 
 /// Counts of resources, as the player last said. They help weigh choices,
@@ -117,6 +132,7 @@ pub struct State {
 	/// Steps picked up, in order.
 	pub pickups: Vec<Pickup>,
 	pub resources: Resources,
+	pub draft: Option<Draft>,
 	history: Vec<Snapshot>,
 	batch_depth: usize,
 	batch_before: Option<Snapshot>,
@@ -146,6 +162,7 @@ impl State {
 			player: Player::default(),
 			pickups: Vec::new(),
 			resources: Resources::default(),
+			draft: None,
 			history: Vec::new(),
 			batch_depth: 0,
 			batch_before: None,
@@ -160,6 +177,7 @@ impl State {
 			player: self.player,
 			pickups: self.pickups.clone(),
 			resources: self.resources,
+			draft: self.draft.clone(),
 		}
 	}
 
@@ -169,6 +187,7 @@ impl State {
 		self.player = s.player;
 		self.pickups = s.pickups;
 		self.resources = s.resources;
+		self.draft = s.draft;
 	}
 
 	/// Run `f` as a single undo step. Nothing is recorded if nothing changed;
@@ -274,6 +293,86 @@ impl State {
 				s.move_to(via)?;
 			}
 			s.place(st.pos, st.dirs, st.occ.piece().unwrap(), Some(st.source))?;
+			Ok(())
+		})
+	}
+
+	/// Cells which could be drafted from `from` at `cell`: reachable
+	/// neighbours pointing at it.
+	pub fn draft_sources(&self, cell: Pos) -> Vec<Pos> {
+		let r = self.reach();
+		Dir::ALL
+			.into_iter()
+			.filter_map(|d| cell.neighbor(d).map(|nb| (d, nb)))
+			.filter(|&(d, nb)| {
+				r.contains(nb)
+					&& rules::effective_dirs(&self.grid, nb, r.active).contains(d.opposite())
+			})
+			.map(|(_, nb)| nb)
+			.collect()
+	}
+
+	/// Start drafting at the empty cell `cell`, from `from` (chosen as for
+	/// placing if not given), walking there first.
+	pub fn start_draft(
+		&mut self,
+		cell: Pos,
+		from: Option<Pos>,
+	) -> Result<(Pos, Option<Route>), String> {
+		if let Some(d) = &self.draft {
+			return Err(format!(
+				"You're already drafting {} from {}; place a piece there to finish (or 'draft cancel').",
+				d.cell, d.from
+			));
+		}
+		if self.grid.is_filled(cell) {
+			return Err(format!("{cell} isn't empty."));
+		}
+		let sources = self.draft_sources(cell);
+		if sources.is_empty() {
+			return Err(format!(
+				"Nothing reachable points at {cell}, so it can't be drafted."
+			));
+		}
+		let from = match from {
+			Some(f) if sources.contains(&f) => f,
+			Some(f) => return Err(format!("{f} isn't a reachable cell pointing at {cell}.")),
+			None => self.choose_source(&sources),
+		};
+		self.batch(|s| {
+			let route = if s.player.pos != from {
+				Some(s.move_to(from)?)
+			} else {
+				None
+			};
+			s.draft = Some(Draft {
+				cell,
+				from,
+				draws: Vec::new(),
+			});
+			Ok((from, route))
+		})
+	}
+
+	/// Record a draw's options in the open draft.
+	pub fn record_draw(&mut self, options: DrawOptions) -> Result<(), String> {
+		if self.draft.is_none() {
+			return Err("No draft is under way; start one with 'draft <cell>'.".into());
+		}
+		self.batch(|s| {
+			s.draft.as_mut().unwrap().draws.push(options);
+			Ok(())
+		})
+	}
+
+	/// Drop the open draft (a correction: in play, a draft can't be backed
+	/// out of).
+	pub fn cancel_draft(&mut self) -> Result<(), String> {
+		if self.draft.is_none() {
+			return Err("No draft is under way.".into());
+		}
+		self.batch(|s| {
+			s.draft = None;
 			Ok(())
 		})
 	}
@@ -428,6 +527,19 @@ impl State {
 				piece.def().long
 			));
 		}
+		let source = match &self.draft {
+			Some(d) if d.cell != pos => {
+				return Err(format!(
+					"You're drafting {}; place the drafted piece there (or 'draft cancel').",
+					d.cell
+				));
+			}
+			Some(d) if source.is_some_and(|s| s != d.from) => {
+				return Err(format!("You're drafting {} from {}.", d.cell, d.from));
+			}
+			Some(d) => Some(d.from),
+			None => source,
+		};
 		if let Some(c) = self.grid.get(pos) {
 			return Err(if c.is_fixed() {
 				format!("{pos} is a fixed cell.")
@@ -487,6 +599,7 @@ impl State {
 				},
 			);
 			s.order.push(pos);
+			s.draft = None;
 			if piece == ROT {
 				s.player.rot = rot_open.unwrap_or(Dirs::of(&[pos.direction_to(source).unwrap()]));
 			}

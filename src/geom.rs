@@ -244,6 +244,11 @@ impl Dirs {
 		Dir::ALL.into_iter().filter(move |&d| self.contains(d))
 	}
 
+	/// Turned a quarter clockwise.
+	pub fn rotate_cw(self) -> Dirs {
+		Dirs(((self.0 << 1) | (self.0 >> 3)) & 0b1111)
+	}
+
 	/// The one direction in a one-element set.
 	pub fn single(self) -> Option<Dir> {
 		if self.len() == 1 {
@@ -401,6 +406,13 @@ mod tests {
 				assert_eq!(shift(p.bit(), d), expect, "{p} {d:?}");
 			}
 		}
+	}
+
+	#[test]
+	fn rotation() {
+		let d = Dirs::of(&[Dir::N, Dir::E]);
+		assert_eq!(d.rotate_cw(), Dirs::of(&[Dir::E, Dir::S]));
+		assert_eq!(Dirs::of(&[Dir::W]).rotate_cw(), Dirs::of(&[Dir::N]));
 	}
 
 	#[test]

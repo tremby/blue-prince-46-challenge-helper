@@ -4,7 +4,7 @@
 use crate::geom::{Dirs, Pos};
 use crate::pieces::PieceId;
 use crate::rules::{Elevator, Player};
-use crate::state::{Pickup, Resources, State, StepSource};
+use crate::state::{Draft, DrawOptions, Pickup, Resources, State, StepSource};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -19,6 +19,18 @@ struct SaveFile {
 	/// Resource counts by name.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	resources: BTreeMap<String, i32>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	draft: Option<SavedDraft>,
+}
+
+/// A draft under way. Each draw is three options, each a piece and its
+/// orientation as offered ("boi:ENS"), or "other".
+#[derive(Serialize, Deserialize)]
+struct SavedDraft {
+	cell: String,
+	from: String,
+	#[serde(default)]
+	draws: Vec<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -90,6 +102,19 @@ pub fn to_json(state: &State) -> String {
 				steps: p.steps,
 			})
 			.collect(),
+		draft: state.draft.as_ref().map(|d| SavedDraft {
+			cell: d.cell.to_string(),
+			from: d.from.to_string(),
+			draws: d
+				.draws
+				.iter()
+				.map(|dr| {
+					dr.iter()
+						.map(|o| o.map_or("other".into(), |(p, dirs)| format!("{p}:{dirs}")))
+						.collect()
+				})
+				.collect(),
+		}),
 		resources: Resources::NAMES
 			.iter()
 			.zip(state.resources.counts)
@@ -140,6 +165,26 @@ pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
 			})
 		})
 		.collect::<Result<Vec<_>, String>>()?;
+	let draft = match &file.draft {
+		None => None,
+		Some(d) => {
+			let mut draws = Vec::new();
+			for dr in &d.draws {
+				let mut opts: DrawOptions = [None; 3];
+				for (slot, o) in opts.iter_mut().zip(dr) {
+					if let Some((p, dirs)) = o.split_once(':') {
+						*slot = Some((PieceId::resolve(p)?, Dirs::parse(dirs)?));
+					}
+				}
+				draws.push(opts);
+			}
+			Some(Draft {
+				cell: Pos::parse(&d.cell)?,
+				from: Pos::parse(&d.from)?,
+				draws,
+			})
+		}
+	};
 	let mut resources = Resources::default();
 	for (name, &n) in &file.resources {
 		resources.counts[Resources::index(name)?] = n;
@@ -154,6 +199,7 @@ pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
 		}
 		s.pickups = pickups;
 		s.resources = resources;
+		s.draft = draft;
 		// Files saved before rot's open sides were recorded, or with rot not
 		// placed.
 		if s.player.rot.is_empty() || !s.grid.has(crate::pieces::ROT) {

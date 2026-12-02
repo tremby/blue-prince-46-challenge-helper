@@ -2,10 +2,11 @@
 //! completion. Terminal handling lives in main.rs.
 
 use crate::checks;
+use crate::draft::{self, Candidate, Fit, Suggestion};
 use crate::geom::{CellType, Dir, Dirs, Pos, iter_bits};
-use crate::grid::{ENT_POS, FOU_POS, Grid};
+use crate::grid::{ENT_POS, FOU_POS, Grid, Occupant};
 use crate::pieces::{PieceId, ROT, Role, SPR};
-use crate::plan::PlanStep;
+use crate::plan::{self, PlanStep};
 use crate::render::{self, RESET};
 use crate::rules::{self, Elevator, Hop, Route};
 use crate::save;
@@ -16,6 +17,21 @@ use std::time::Duration;
 
 pub const HELP: &str = "\
 Commands (short forms in brackets):
+  draft [d] [<cell> [from <cell>] | cancel]
+      Drafting fills one cell: standing in a cell, you commit to an empty
+      one it points at, and it's done when a piece is placed there. The
+      cells worth drafting at next (from a quick plan) are numbered on the
+      grid, '!' marking where it matters. 'draft' alone says more about
+      them; 'draft C5' starts a draft there (walking to the cell to draft
+      from), and says what would keep the grid solvable; 'draft cancel'
+      drops it (a correction).
+  draw <option> [option] [option]
+      Record a draw's three options, and get advice: whether each keeps the
+      grid solvable as offered, or rotated (with the gems it costs), and
+      which to take, or whether to redraw. An option is a piece with its
+      orientation as offered, as in boi:nes (the connection back can be
+      left out, and so can the orientation if only one is possible), or
+      'other' for a piece outside the 45; missing options are 'other'.
   place [p] <cell> <piece> [dirs] [from <cell>]
       Place a piece in an empty cell. The arguments can come in any order:
       a cell is a letter and a digit, directions are N, E, S, and W (alone or
@@ -85,6 +101,10 @@ something reachable points at, unplaced pieces, directions, and 'from'
 followed by cells which could be placed from; for clear, what's on the
 board.";
 
+/// What's been checked for a drafted cell: the placement order, cell, and
+/// cell drafted from it was for, and the results.
+type FitsCache = (Vec<Pos>, Pos, Pos, Vec<(Candidate, Fit)>);
+
 pub enum Flow {
 	Continue,
 	Quit,
@@ -96,6 +116,10 @@ pub struct Repl {
 	pending: Option<(u64, Vec<PlanStep>)>,
 	/// Terminal width, for laying out the grid and the pool side by side.
 	pub width: usize,
+	/// Cells to draft at next, or why there are none, for a state version.
+	suggested: Option<(u64, Result<Vec<Suggestion>, String>)>,
+	/// What's been checked for the drafted cell, for a grid and draft.
+	fits: Option<FitsCache>,
 }
 
 impl Default for Repl {
@@ -134,6 +158,9 @@ const COMMANDS: &[(&str, Command)] = &[
 	("elevator", Repl::cmd_elevator),
 	("rot", Repl::cmd_rot),
 	("pickup", Repl::cmd_pickup),
+	("draft", Repl::cmd_draft),
+	("d", Repl::cmd_draft),
+	("draw", Repl::cmd_draw),
 	("pickups", Repl::cmd_pickups),
 	("res", Repl::cmd_res),
 	("resources", Repl::cmd_res),
@@ -264,6 +291,11 @@ fn rot_open(open: Dirs) -> String {
 	}
 }
 
+fn suggestion_str(s: &Suggestion) -> String {
+	let mark = if s.important { " (matters)" } else { "" };
+	format!("{} from {} for {}{mark}", s.cell, s.from, s.piece)
+}
+
 fn arg_cell(args: &[String], usage: &str) -> Result<Pos, String> {
 	Pos::parse(args.first().ok_or_else(|| format!("Usage: {usage}"))?)
 }
@@ -282,6 +314,8 @@ impl Repl {
 		Repl {
 			state: State::new(),
 			pending: None,
+			suggested: None,
+			fits: None,
 			width: 80,
 		}
 	}
@@ -401,6 +435,21 @@ impl Repl {
 		}
 
 		let mut note = None;
+		// Within a draft: the drafted cell, and a piece's orientation as
+		// last drawn.
+		if let Some(d) = &self.state.draft {
+			cell = cell.or(Some(d.cell));
+			let drawn = d
+				.draws
+				.last()
+				.and_then(|dr| dr.iter().flatten().find(|(q, _)| Some(*q) == piece));
+			if dirs.is_empty()
+				&& let Some(&(_, o)) = drawn
+			{
+				dirs = o;
+				note = Some(format!("orientation {o}, as drawn"));
+			}
+		}
 		if dirs.is_empty()
 			&& unknown.is_empty()
 			&& extra_cells.is_empty()
@@ -594,11 +643,15 @@ impl Repl {
 	// ---- looking at things ----
 
 	pub fn show_grid(&self, grid: &Grid, out: Out) {
+		self.show_grid_marked(grid, &[], out);
+	}
+
+	pub fn show_grid_marked(&self, grid: &Grid, marks: &[(Pos, &str)], out: Out) {
 		const GRID_WIDTH: usize = 32;
 		let min_width = GRID_WIDTH + 1 + "\"X\" remaining: nn".len();
 		let gap = (self.width.saturating_sub(min_width)).clamp(1, 2);
 		let status_width = self.width.max(min_width) - gap - GRID_WIDTH;
-		let grid_lines = render::render(grid);
+		let grid_lines = render::render_marked(grid, marks);
 		let mut status = Vec::new();
 		for (i, t) in CellType::ALL.into_iter().enumerate() {
 			if i > 0 {
@@ -620,9 +673,291 @@ impl Repl {
 	}
 
 	fn cmd_show(&mut self, _: &[String], out: Out) -> CmdResult {
-		self.show_grid(&self.state.grid, out);
+		let labels: Vec<(Pos, String)> = match &self.state.draft {
+			Some(d) => vec![(d.cell, "<>".to_string())],
+			None => match self.suggest() {
+				Ok(list) => list
+					.iter()
+					.enumerate()
+					.map(|(i, s)| {
+						(
+							s.cell,
+							format!("{}{}", i + 1, if s.important { "!" } else { "" }),
+						)
+					})
+					.collect(),
+				Err(_) => Vec::new(),
+			},
+		};
+		let marks: Vec<(Pos, &str)> = labels.iter().map(|(p, l)| (*p, l.as_str())).collect();
+		self.show_grid_marked(&self.state.grid, &marks, out);
 		let _ = writeln!(out, "{}", self.player_str());
 		let _ = writeln!(out, "{}", self.resources_str());
+		match &self.state.draft {
+			Some(d) => {
+				let _ = writeln!(
+					out,
+					"Drafting {} from {} ({} draw(s) recorded); 'draw' records a draw's options.",
+					d.cell,
+					d.from,
+					d.draws.len()
+				);
+			}
+			None => {
+				let _ = match self.suggest() {
+					Ok(list) if !list.is_empty() => {
+						let items: Vec<String> = list.iter().map(suggestion_str).collect();
+						writeln!(out, "Draft next: {}.", items.join("; "))
+					}
+					Ok(_) => Ok(()),
+					Err(e) => writeln!(out, "{e}"),
+				};
+			}
+		}
+		Ok(())
+	}
+
+	/// Cells to draft at next, from a quick plan, cached until the state
+	/// changes.
+	fn suggest(&mut self) -> Result<Vec<Suggestion>, String> {
+		let version = self.state.version;
+		if let Some((v, s)) = &self.suggested
+			&& *v == version
+		{
+			return s.clone();
+		}
+		let result = if self.state.grid.len() == 45 {
+			Ok(Vec::new())
+		} else {
+			let limits = Limits {
+				nodes: u64::MAX,
+				time: Duration::from_secs(1),
+				workers: search::default_workers(),
+			};
+			let v = search::verify(&self.state.grid, self.state.player, limits);
+			match (v.plan, v.result.outcome) {
+				(Some(plan), _) => Ok(draft::suggestions(&plan, 3)),
+				(None, Outcome::Unsat) => Err("No way to complete the grid from here.".into()),
+				(None, Outcome::Sat(_)) => Err(v.result.note),
+				(None, Outcome::Unknown) => {
+					Err("No plan found within a second; try 'verify'.".into())
+				}
+			}
+		};
+		self.suggested = Some((version, result.clone()));
+		result
+	}
+
+	/// What's been checked for the open draft's cell, checking it if need
+	/// be.
+	fn draft_fits(&mut self) -> Vec<(Candidate, Fit)> {
+		let d = self.state.draft.clone().unwrap();
+		if let Some((order, cell, from, fits)) = &self.fits
+			&& *order == self.state.order
+			&& *cell == d.cell
+			&& *from == d.from
+		{
+			return fits.clone();
+		}
+		let cands = draft::candidates(&self.state, d.cell, d.from);
+		let fits = draft::check(&self.state.grid, d.cell, d.from, &cands);
+		self.fits = Some((self.state.order.clone(), d.cell, d.from, fits.clone()));
+		fits
+	}
+
+	/// What to look for in the open draft.
+	fn look_for(&mut self, out: Out) {
+		let fits = self.draft_fits();
+		let mut groups: Vec<(Fit, String, Vec<Dirs>)> = Vec::new();
+		for (c, fit) in &fits {
+			let label = match c.occ {
+				Occupant::Any(t) => t.to_string(),
+				Occupant::Piece(p) => p.to_string(),
+			};
+			match groups.iter_mut().find(|(f, l, _)| f == fit && *l == label) {
+				Some(g) => g.2.push(c.dirs),
+				None => groups.push((*fit, label, vec![c.dirs])),
+			}
+		}
+		let notable = |t: CellType| -> String {
+			let mut ps: Vec<PieceId> = PieceId::pool()
+				.filter(|&p| p.ctype() == t && !self.state.grid.has(p) && plan::priority(p) > 0.0)
+				.filter(|p| !rules::HARD_RULE_PIECES.contains(p))
+				.collect();
+			ps.sort_by(|a, b| plan::priority(*b).total_cmp(&plan::priority(*a)));
+			if ps.is_empty() {
+				String::new()
+			} else {
+				let names: Vec<&str> = ps.iter().map(|p| p.short()).collect();
+				format!(" (notably {})", names.join(", "))
+			}
+		};
+		for (fit, heading) in [
+			(Fit::Solvable, "Keeps the grid solvable:"),
+			(Fit::Unsolvable, "Would make it unsolvable:"),
+			(
+				Fit::Unknown,
+				"Undecided within a second, so most likely unsolvable:",
+			),
+		] {
+			let lines: Vec<String> = groups
+				.iter()
+				.filter(|(f, ..)| *f == fit)
+				.map(|(_, label, dirs)| {
+					let ds: Vec<String> = dirs.iter().map(|d| d.to_string()).collect();
+					let extra = match CellType::from_letter(label.chars().next().unwrap()) {
+						Some(t) if label.len() == 1 && fit == Fit::Solvable => notable(t),
+						_ => String::new(),
+					};
+					format!("  {label:4} {}{extra}", ds.join(", "))
+				})
+				.collect();
+			if !lines.is_empty() {
+				let _ = writeln!(out, "{heading}\n{}", lines.join("\n"));
+			}
+		}
+		if fits.is_empty() {
+			let _ = writeln!(out, "Nothing left in the pool can go here.");
+		}
+	}
+
+	fn cmd_draft(&mut self, args: &[String], out: Out) -> CmdResult {
+		match args.first().map(|a| a.to_lowercase()).as_deref() {
+			None => match self.state.draft.clone() {
+				Some(d) => {
+					let _ = writeln!(out, "Drafting {} from {}.", d.cell, d.from);
+					self.look_for(out);
+				}
+				None => {
+					let list = self.suggest()?;
+					if list.is_empty() {
+						let _ = writeln!(out, "Nothing left to draft.");
+					}
+					for (i, s) in list.iter().enumerate() {
+						let _ = writeln!(
+							out,
+							"  {}. {} from {}: the plan has {} ({}) there{}.",
+							i + 1,
+							s.cell,
+							s.from,
+							s.piece,
+							s.dirs,
+							if s.important { ", which matters" } else { "" }
+						);
+					}
+				}
+			},
+			Some("cancel") => {
+				self.state.cancel_draft()?;
+				let _ = writeln!(out, "Draft cancelled.");
+			}
+			Some(_) => {
+				let cell = Pos::parse(&args[0])?;
+				let from = match args.get(1).map(|a| a.to_lowercase()).as_deref() {
+					None => None,
+					Some("from") => Some(Pos::parse(
+						args.get(2).ok_or("'from' needs a cell after it.")?,
+					)?),
+					Some(_) => return Err("Usage: draft [<cell> [from <cell>] | cancel]".into()),
+				};
+				let (from, route) = self.state.start_draft(cell, from)?;
+				if let Some(r) = route {
+					let _ = writeln!(out, "{}", walked(&r));
+				}
+				let _ = writeln!(out, "Drafting {cell} from {from}.");
+				if let Ok(list) = self.suggest_for_draft(cell) {
+					let _ = writeln!(out, "{list}");
+				}
+				self.look_for(out);
+			}
+		}
+		Ok(())
+	}
+
+	/// What the plan made before the draft has at `cell`, if anything.
+	fn suggest_for_draft(&self, cell: Pos) -> Result<String, ()> {
+		let (_, Ok(list)) = self.suggested.as_ref().ok_or(())? else {
+			return Err(());
+		};
+		let s = list.iter().find(|s| s.cell == cell).ok_or(())?;
+		Ok(format!("The plan had {} ({}) here.", s.piece, s.dirs))
+	}
+
+	fn cmd_draw(&mut self, args: &[String], out: Out) -> CmdResult {
+		let options = draft::parse_draw(&self.state, args)?;
+		self.state.record_draw(options)?;
+		let mut fits = self.draft_fits();
+		let advice = draft::advise(&self.state, &options, &mut fits);
+		if let Some(cache) = self.fits.as_mut() {
+			cache.3 = fits;
+		}
+		let fit_str = |f: Fit| match f {
+			Fit::Solvable => "keeps it solvable",
+			Fit::Unsolvable => "makes it unsolvable",
+			Fit::Unknown => "undecided (most likely unsolvable)",
+		};
+		let mut advice_iter = advice.iter();
+		for (i, opt) in options.iter().enumerate() {
+			let line = match opt {
+				None => "other".to_string(),
+				Some(_) => {
+					let a = advice_iter.next().unwrap();
+					let parts: Vec<String> = a
+						.choices
+						.iter()
+						.map(|&(d, gems, f)| match gems {
+							0 if d == a.choices[0].0 => format!("{} as offered {}", d, fit_str(f)),
+							0 => format!("rotated to {d}, free from rot, {}", fit_str(f)),
+							g => format!(
+								"rotated to {d} ({g} gem{}) {}",
+								if g == 1 { "" } else { "s" },
+								fit_str(f)
+							),
+						})
+						.collect();
+					format!("{}: {}", a.piece, parts.join("; "))
+				}
+			};
+			let _ = writeln!(out, "  {}. {line}", i + 1);
+		}
+		match draft::recommend(&advice) {
+			draft::Recommendation::Take { piece, dirs, gems } => {
+				let rotate = match gems {
+					0 => String::new(),
+					g => format!(
+						", rotated to {dirs} ({g} gem{})",
+						if g == 1 { "" } else { "s" }
+					),
+				};
+				let _ = writeln!(out, "Take {piece}{rotate}: place {piece} {dirs}.");
+			}
+			draft::Recommendation::Redraw => {
+				let r = &self.state.resources;
+				let mut ways = Vec::new();
+				if r.get("dice") > 0 {
+					ways.push(format!("a die (you have {})", r.get("dice")));
+				}
+				if self.state.grid.has(crate::pieces::OBS) && r.get("stars") > 0 {
+					ways.push(format!("a star (you have {})", r.get("stars")));
+				}
+				if self.state.grid.has(crate::pieces::STU) && r.get("gems") > 0 {
+					ways.push(format!("a gem (you have {})", r.get("gems")));
+				}
+				let _ = if ways.is_empty() {
+					writeln!(
+						out,
+						"Nothing offered keeps the grid solvable. Redraw if you can (by your counts you \
+						 can't); otherwise take an undecided option if there is one."
+					)
+				} else {
+					writeln!(
+						out,
+						"Nothing offered keeps the grid solvable: redraw, with {}.",
+						ways.join(", or ")
+					)
+				};
+			}
+		}
 		Ok(())
 	}
 
@@ -1237,6 +1572,21 @@ impl Repl {
 					"res" | "resources" if args.len().is_multiple_of(2) => {
 						Resources::NAMES.map(String::from).to_vec()
 					}
+					"draft" | "d" if args.is_empty() => {
+						let mut v: Vec<String> = iter_bits(checks::frontier(&self.state))
+							.map(|p| p.to_string())
+							.collect();
+						v.push("cancel".into());
+						v
+					}
+					"draw" if args.len() < 3 => {
+						let mut v: Vec<String> = PieceId::pool()
+							.filter(|p| !self.state.grid.has(*p))
+							.map(|p| p.short().to_string())
+							.collect();
+						v.push("other".into());
+						v
+					}
 					"pickup" if args.is_empty() => StepSource::ALL
 						.iter()
 						.map(|x| x.name().to_string())
@@ -1425,7 +1775,10 @@ mod tests {
 		let mut r = Repl::new();
 		r.width = 60;
 		let out = run(&mut r, "show");
-		let grid_lines: Vec<&str> = out.lines().filter(|l| !l.starts_with("You're")).collect();
+		let grid_lines: Vec<&str> = out
+			.lines()
+			.take_while(|l| !l.starts_with("You're"))
+			.collect();
 		assert!(grid_lines.iter().all(|l| l.chars().count() <= 60), "{out}");
 		assert!(out.contains("\"X\" remaining: 1"));
 	}

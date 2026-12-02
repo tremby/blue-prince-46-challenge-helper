@@ -1,5 +1,5 @@
 //! Simulate play with a feasibility check before every placement, the way
-//! the drawing assistant will, and time the checks.
+//! the drafting assistant will, and time the checks.
 //!
 //! Each grid checked is printed with its outcome, so the same grids can be
 //! checked again later to compare versions:

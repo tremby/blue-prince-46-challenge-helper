@@ -1,6 +1,7 @@
 //! Solver for a 5×9 grid-filling puzzle; see the README.
 
 pub mod checks;
+pub mod draft;
 pub mod geom;
 pub mod grid;
 pub mod pieces;

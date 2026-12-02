@@ -111,6 +111,12 @@ pub fn styled_name(p: PieceId, name: &str) -> String {
 
 /// The grid as lines of text.
 pub fn render(grid: &Grid) -> Vec<String> {
+	render_marked(grid, &[])
+}
+
+/// The grid as lines of text, with labels (three characters, shown in
+/// yellow) in some empty cells.
+pub fn render_marked(grid: &Grid, marks: &[(Pos, &str)]) -> Vec<String> {
 	let uti_present = grid.has(UTI);
 	let fixed = Border::Double;
 	let [ftl, ftr, fbl, fbr, fh, fv] = fixed.glyphs();
@@ -162,7 +168,10 @@ pub fn render(grid: &Grid) -> Vec<String> {
 			let name = match cell.map(|c| c.occ) {
 				Some(Occupant::Piece(p)) => format!("{}{st}", colored_name(p, p.short())),
 				Some(Occupant::Any(t)) => format!("?{t} "),
-				None => "   ".into(),
+				None => match marks.iter().find(|(p, _)| *p == pos) {
+					Some((_, m)) => format!("{YELLOW}{m:^3}{st}"),
+					None => "   ".into(),
+				},
 			};
 			let e = if dirs.contains(Dir::E) { right } else { v };
 			mid += &format!("{st}{w}{name}{e}");

@@ -157,6 +157,49 @@ places, since the other side is random.
   Older files without sources load in a legal order if there is one.
 - `help` lists everything.
 
+## Drafting
+
+Drafting fills one cell: standing in a cell, you commit to an empty one it points at, and the
+draft is complete when a piece is placed there.
+Each draft has at least one draw: three options, each with an orientation which can be rotated
+clockwise, through the legal ones, for a gem each (free when drafting from `rot`).
+Redraws are sometimes possible.
+
+The cells worth drafting at next are numbered on the grid, and listed under it, from a quick plan
+(a `verify` of up to a second, made again whenever something changes).
+A `!` marks those where it matters: the plan has a piece there with a priority of 2 or more, or
+with hard rules of its own.
+`draft` says more about them.
+
+```
+draft C5
+draw boi:nes, stu
+place stu
+```
+
+`draft C5` starts a draft at C5, from the cell you're in if that points at it, or else the
+cheapest one to walk to (or `draft C5 from C4`).
+It says what would keep the grid solvable there and what wouldn't, by type and orientation, and
+for pieces with hard rules of their own; for each type, it names the pieces of note still in the
+pool.
+Pieces without hard rules are interchangeable as far as solvability goes, so a check per type and
+orientation covers them all.
+Each check takes up to a second, shared out between threads; one undecided by then is most likely
+unsolvable.
+
+`draw` records a draw's options and advises on them.
+An option is a piece with its orientation as offered, as in `boi:nes`; the connection back to the
+cell drafted from can be left out, and so can the orientation if only one is possible.
+`other` is a piece outside the 45, and missing options are `other`.
+For each option, it says whether it keeps the grid solvable as offered, and rotated (with the
+gems that costs), and recommends one: the option keeping the grid solvable with the highest
+priority, less 1 per gem; or, if none does, a redraw, saying how by your counts.
+
+While drafting, `place` takes the drafted cell and cell drafted from, so `place stu` is enough;
+a piece from the last draw takes its orientation as drawn unless given.
+`draft cancel` drops a draft, as a correction; undo also works.
+The draft, with its draws, is saved.
+
 ## `verify` and `apply`
 
 `verify` searches for a way to complete the current grid (defaults: no node limit, 60 seconds, and
@@ -241,7 +284,7 @@ A grid where it's already activated is searched with it as an X.
 From the empty grid, `verify` takes well under a tenth of a second, plan included
 (the Python version took about 30 seconds).
 `examples/bench` simulates play with a feasibility check before every placement, the way the
-drawing assistant will, on the corpus of 668 grids in `crosscheck/corpus.txt`:
+drafting assistant will, on the corpus of 668 grids in `crosscheck/corpus.txt`:
 
 ```
 cargo run --release --example bench run crosscheck/corpus.txt 1
