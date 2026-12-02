@@ -357,6 +357,10 @@ pub fn advise(
 /// options. Provisional.
 pub const GEM_WEIGHT: f64 = 1.0;
 
+/// When fishing for a piece, take an option keeping the grid solvable of
+/// at least this priority instead.
+pub const FISH_UNLESS_PRIORITY: f64 = 2.0;
+
 /// What to do with a draw.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Recommendation {
@@ -368,21 +372,42 @@ pub enum Recommendation {
 	},
 	/// Nothing offered keeps the grid solvable: redraw if possible.
 	Redraw,
+	/// Redraw, hoping for `target`; if that's not possible, take
+	/// `fallback` (piece, orientation, gems), if anything keeps the grid
+	/// solvable.
+	Fish {
+		target: PieceId,
+		fallback: Option<(PieceId, Dirs, u32)>,
+	},
 }
 
-/// The best course: the option keeping the grid solvable with the highest
-/// priority, less [`GEM_WEIGHT`] per gem spent rotating; or, if none does,
-/// a redraw.
-pub fn recommend(advice: &[OptionAdvice]) -> Recommendation {
-	advice
-		.iter()
-		.flat_map(|a| a.choices.iter().map(move |&(d, g, f)| (a.piece, d, g, f)))
-		.filter(|&(.., f)| f == Fit::Solvable)
-		.max_by(|a, b| {
-			let score = |x: &(PieceId, Dirs, u32, Fit)| priority(x.0) - GEM_WEIGHT * x.2 as f64;
-			score(a).total_cmp(&score(b)).then(b.2.cmp(&a.2))
-		})
-		.map_or(Recommendation::Redraw, |(piece, dirs, gems, _)| {
-			Recommendation::Take { piece, dirs, gems }
-		})
+/// The best course. Normally, the option keeping the grid solvable with
+/// the highest priority, less [`GEM_WEIGHT`] per gem spent rotating; or, if
+/// none does, a redraw. When fishing for `fish` (a piece valuable enough to
+/// redraw for, which could keep the grid solvable here), it's taken if
+/// offered, and otherwise a redraw is better, unless something of at least
+/// [`FISH_UNLESS_PRIORITY`] is offered.
+pub fn recommend(advice: &[OptionAdvice], fish: Option<PieceId>) -> Recommendation {
+	let solvable = || {
+		advice
+			.iter()
+			.flat_map(|a| a.choices.iter().map(move |&(d, g, f)| (a.piece, d, g, f)))
+			.filter(|&(.., f)| f == Fit::Solvable)
+	};
+	let score = |x: &(PieceId, Dirs, u32, Fit)| priority(x.0) - GEM_WEIGHT * x.2 as f64;
+	let best = solvable()
+		.max_by(|a, b| score(a).total_cmp(&score(b)).then(b.2.cmp(&a.2)))
+		.map(|(p, d, g, _)| (p, d, g));
+	let take =
+		|(piece, dirs, gems): (PieceId, Dirs, u32)| Recommendation::Take { piece, dirs, gems };
+	let Some(target) = fish else {
+		return best.map_or(Recommendation::Redraw, take);
+	};
+	if let Some(hit) = solvable().filter(|x| x.0 == target).min_by_key(|x| x.2) {
+		return take((hit.0, hit.1, hit.2));
+	}
+	match best {
+		Some(b) if priority(b.0) >= FISH_UNLESS_PRIORITY => take(b),
+		fallback => Recommendation::Fish { target, fallback },
+	}
 }

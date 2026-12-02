@@ -191,9 +191,14 @@ unsolvable.
 An option is a piece with its orientation as offered, as in `boi:nes`; the connection back to the
 cell drafted from can be left out, and so can the orientation if only one is possible.
 `other` is a piece outside the 45, and missing options are `other`.
+Options are separated by spaces, commas, or both.
 For each option, it says whether it keeps the grid solvable as offered, and rotated (with the
 gems that costs), and recommends one: the option keeping the grid solvable with the highest
 priority, less 1 per gem; or, if none does, a redraw, saying how by your counts.
+
+`obs` is worth fishing for: while it's still to place, and an L in the drafted cell could keep the
+grid solvable, the advice is to redraw unless `obs` is offered, or something of priority 2 or
+more (`cck`, `gar`, `rm8`), also saying what to take if you can't.
 
 While drafting, `place` takes the drafted cell and cell drafted from, so `place stu` is enough;
 a piece from the last draw takes its orientation as drawn unless given.

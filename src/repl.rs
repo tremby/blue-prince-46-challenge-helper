@@ -2,10 +2,10 @@
 //! completion. Terminal handling lives in main.rs.
 
 use crate::checks;
-use crate::draft::{self, Candidate, Fit, Suggestion};
+use crate::draft::{self, Candidate, Fit, Recommendation, Suggestion};
 use crate::geom::{CellType, Dir, Dirs, Pos, iter_bits};
 use crate::grid::{ENT_POS, FOU_POS, Grid, Occupant};
-use crate::pieces::{PieceId, ROT, Role, SPR};
+use crate::pieces::{OBS, PieceId, ROT, Role, SPR, STU};
 use crate::plan::{self, PlanStep};
 use crate::render::{self, RESET};
 use crate::rules::{self, Elevator, Hop, Route};
@@ -32,6 +32,9 @@ Commands (short forms in brackets):
       orientation as offered, as in boi:nes (the connection back can be
       left out, and so can the orientation if only one is possible), or
       'other' for a piece outside the 45; missing options are 'other'.
+      Options are separated by spaces, commas, or both. While obs is still
+      to place, and an L could go here, it says to redraw (fishing for obs)
+      unless obs is offered, or something of priority 2 or more.
   place [p] <cell> <piece> [dirs] [from <cell>]
       Place a piece in an empty cell. The arguments can come in any order:
       a cell is a letter and a digit, directions are N, E, S, and W (alone or
@@ -289,6 +292,12 @@ fn rot_open(open: Dirs) -> String {
 		1 => format!("open on {} (and one side next to it, not yet known)", open),
 		_ => format!("open on {}", open),
 	}
+}
+
+fn capitalize(s: &str) -> String {
+	let mut c = s.chars();
+	c.next()
+		.map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
 fn suggestion_str(s: &Suggestion) -> String {
@@ -874,6 +883,22 @@ impl Repl {
 		Ok(())
 	}
 
+	/// The ways to redraw available by the player's counts.
+	fn redraw_ways(&self) -> Vec<String> {
+		let r = &self.state.resources;
+		let mut ways = Vec::new();
+		if r.get("dice") > 0 {
+			ways.push(format!("a die (you have {})", r.get("dice")));
+		}
+		if self.state.grid.has(OBS) && r.get("stars") > 0 {
+			ways.push(format!("a star (you have {})", r.get("stars")));
+		}
+		if self.state.grid.has(STU) && r.get("gems") > 0 {
+			ways.push(format!("a gem (you have {})", r.get("gems")));
+		}
+		ways
+	}
+
 	/// What the plan made before the draft has at `cell`, if anything.
 	fn suggest_for_draft(&self, cell: Pos) -> Result<String, ()> {
 		let (_, Ok(list)) = self.suggested.as_ref().ok_or(())? else {
@@ -920,44 +945,46 @@ impl Repl {
 			};
 			let _ = writeln!(out, "  {}. {line}", i + 1);
 		}
-		match draft::recommend(&advice) {
-			draft::Recommendation::Take { piece, dirs, gems } => {
-				let rotate = match gems {
-					0 => String::new(),
-					g => format!(
-						", rotated to {dirs} ({g} gem{})",
-						if g == 1 { "" } else { "s" }
-					),
-				};
-				let _ = writeln!(out, "Take {piece}{rotate}: place {piece} {dirs}.");
+		// obs is worth redrawing for, if an L here could keep the grid
+		// solvable.
+		let fits = &self.fits.as_ref().unwrap().3;
+		let obs_fits = fits
+			.iter()
+			.any(|(c, f)| c.occ == Occupant::Any(CellType::L) && *f == Fit::Solvable);
+		let fish = (!self.state.grid.has(OBS) && obs_fits).then_some(OBS);
+		let take_str = |piece: PieceId, dirs: Dirs, gems: u32| {
+			let rotate = match gems {
+				0 => String::new(),
+				g => format!(
+					", rotated to {dirs} ({g} gem{})",
+					if g == 1 { "" } else { "s" }
+				),
+			};
+			format!("take {piece}{rotate}: place {piece} {dirs}")
+		};
+		let ways = self.redraw_ways();
+		let by_counts = if ways.is_empty() {
+			" (by your counts you can't)".to_string()
+		} else {
+			format!(", with {}", ways.join(", or "))
+		};
+		let _ = match draft::recommend(&advice, fish) {
+			Recommendation::Take { piece, dirs, gems } => {
+				writeln!(out, "{}.", capitalize(&take_str(piece, dirs, gems)))
 			}
-			draft::Recommendation::Redraw => {
-				let r = &self.state.resources;
-				let mut ways = Vec::new();
-				if r.get("dice") > 0 {
-					ways.push(format!("a die (you have {})", r.get("dice")));
-				}
-				if self.state.grid.has(crate::pieces::OBS) && r.get("stars") > 0 {
-					ways.push(format!("a star (you have {})", r.get("stars")));
-				}
-				if self.state.grid.has(crate::pieces::STU) && r.get("gems") > 0 {
-					ways.push(format!("a gem (you have {})", r.get("gems")));
-				}
-				let _ = if ways.is_empty() {
-					writeln!(
-						out,
-						"Nothing offered keeps the grid solvable. Redraw if you can (by your counts you \
-						 can't); otherwise take an undecided option if there is one."
-					)
-				} else {
-					writeln!(
-						out,
-						"Nothing offered keeps the grid solvable: redraw, with {}.",
-						ways.join(", or ")
-					)
+			Recommendation::Redraw => writeln!(
+				out,
+				"Nothing offered keeps the grid solvable: redraw{by_counts}. Otherwise take an \
+				 undecided option if there is one."
+			),
+			Recommendation::Fish { target, fallback } => {
+				let otherwise = match fallback {
+					Some((p, d, g)) => format!("If you can't, {}.", take_str(p, d, g)),
+					None => "If you can't, nothing offered keeps the grid solvable.".into(),
 				};
+				writeln!(out, "Redraw, fishing for {target}{by_counts}. {otherwise}")
 			}
-		}
+		};
 		Ok(())
 	}
 

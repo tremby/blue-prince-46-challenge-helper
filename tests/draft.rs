@@ -90,7 +90,7 @@ fn checks_and_advice() {
 	let rots: Vec<(Dirs, u32)> = advice[0].choices.iter().map(|&(d, g, _)| (d, g)).collect();
 	assert_eq!(rots, [(d("SW"), 0), (d("ES"), 1)]);
 	// obs, the top priority, as offered if that keeps it solvable.
-	let rec = draft::recommend(&advice);
+	let rec = draft::recommend(&advice, Some(pieces::OBS));
 	assert!(
 		matches!(
 			rec,
@@ -110,7 +110,49 @@ fn redraw_when_nothing_fits() {
 		piece: pieces::STU,
 		choices: vec![(d("S"), 0, Fit::Unsolvable)],
 	}];
-	assert_eq!(draft::recommend(&advice), Recommendation::Redraw);
+	assert_eq!(draft::recommend(&advice, None), Recommendation::Redraw);
+}
+
+#[test]
+fn fishing_for_obs() {
+	let opt = |piece, dirs: &str, fit| draft::OptionAdvice {
+		piece,
+		choices: vec![(d(dirs), 0, fit)],
+	};
+	let stu = opt(pieces::STU, "S", Fit::Solvable);
+	// Without fishing, take what's offered.
+	assert!(matches!(
+		draft::recommend(std::slice::from_ref(&stu), None),
+		Recommendation::Take {
+			piece: pieces::STU,
+			..
+		}
+	));
+	// Fishing for obs: redraw, falling back on stu.
+	assert_eq!(
+		draft::recommend(std::slice::from_ref(&stu), Some(pieces::OBS)),
+		Recommendation::Fish {
+			target: pieces::OBS,
+			fallback: Some((pieces::STU, d("S"), 0))
+		}
+	);
+	// Unless obs is offered, or something of high priority.
+	let obs = opt(pieces::OBS, "ES", Fit::Solvable);
+	assert!(matches!(
+		draft::recommend(&[stu.clone(), obs], Some(pieces::OBS)),
+		Recommendation::Take {
+			piece: pieces::OBS,
+			..
+		}
+	));
+	let cck = opt(pieces::CCK, "S", Fit::Solvable);
+	assert!(matches!(
+		draft::recommend(&[stu, cck], Some(pieces::OBS)),
+		Recommendation::Take {
+			piece: pieces::CCK,
+			..
+		}
+	));
 }
 
 #[test]
@@ -139,6 +181,18 @@ fn repl_drafting() {
 		out.contains("Drafting C2 from C1.") && out.contains("Keeps the grid solvable:"),
 		"{out}"
 	);
+	let out = run("draw stu");
+	assert!(
+		out.contains("Redraw, fishing for obs (by your counts you can't). If you can't, take stu"),
+		"{out}"
+	);
+	run("res dice 2");
+	let out = run("draw stu, other");
+	assert!(
+		out.contains("Redraw, fishing for obs, with a die (you have 2)."),
+		"{out}"
+	);
+	// Commas are optional.
 	let out = run("draw obs:sw stu");
 	assert!(
 		out.contains("rotated to ES (1 gem) keeps it solvable"),
