@@ -213,7 +213,12 @@ counts half a step.
 `obs` is worth fishing for: while it's still to place, and an L in the drafted cell could keep the
 grid solvable, the advice is to redraw unless `obs` is offered, or something of priority 2 or
 more (`cck`, `gar`, `rm8`), also saying what to take if you can't.
-There's no fishing for `obs` without the gem to pay for it.
+When steps are critically low (you have fewer than 5, or the quick plan expects to go below 5),
+it fishes instead for pieces which give steps, or could: `spr`, `pan`, `din`, `lok`, and `pol`.
+Then, unless one is offered, it's a redraw whatever else is.
+In either case, only pieces still to place which could keep the grid solvable in the drafted cell
+are fished for, and only with the gems to pay for them.
+Dice aren't kept back: any redraw advised is worth one.
 
 While drafting, `place` takes the drafted cell and cell drafted from, so `place stu` is enough;
 a piece from the last draw takes its orientation as drawn unless given.

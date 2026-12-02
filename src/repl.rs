@@ -38,7 +38,9 @@ Commands (short forms in brackets):
       Options are separated by spaces, commas, or both. While obs is still
       to place, and an L could go here, it says to redraw (fishing for obs)
       unless obs is offered, or something of priority 2 or more (and if
-      you have a gem for obs).
+      you have a gem for obs). With steps critically low (under 5, now or
+      by the plan), it fishes instead for pieces giving steps (spr, pan,
+      din, lok, pol) which could go here, whatever else is offered.
   place [p] <cell> <piece> [dirs] [from <cell>]
       Place a piece in an empty cell. The arguments can come in any order:
       a cell is a letter and a digit, directions are N, E, S, and W (alone or
@@ -131,6 +133,8 @@ pub struct Repl {
 	fits: Option<FitsCache>,
 	/// The pieces of the last quick plan, in order: what's expected next.
 	plan_order: Vec<PieceId>,
+	/// The fewest steps the last quick plan expects to have.
+	plan_lowest: Option<i32>,
 }
 
 impl Default for Repl {
@@ -334,6 +338,7 @@ impl Repl {
 			suggested: None,
 			fits: None,
 			plan_order: Vec::new(),
+			plan_lowest: None,
 			width: 80,
 		}
 	}
@@ -754,6 +759,7 @@ impl Repl {
 		{
 			return s.clone();
 		}
+		self.plan_lowest = None;
 		let result = if self.state.grid.len() == 45 {
 			Ok(Vec::new())
 		} else {
@@ -766,6 +772,7 @@ impl Repl {
 			match (v.plan, v.result.outcome) {
 				(Some(plan), _) => {
 					self.plan_order = plan.steps.iter().filter_map(|st| st.occ.piece()).collect();
+					self.plan_lowest = Some(plan.lowest_steps());
 					Ok(draft::suggestions(&plan, 3))
 				}
 				(None, Outcome::Unsat) => Err("No way to complete the grid from here.".into()),
@@ -982,13 +989,10 @@ impl Repl {
 			};
 			let _ = writeln!(out, "  {}. {line}", i + 1);
 		}
-		// obs is worth redrawing for, if an L here could keep the grid
-		// solvable.
 		let fits = &self.fits.as_ref().unwrap().3;
-		let obs_fits = fits
-			.iter()
-			.any(|(c, f)| c.occ == Occupant::Any(CellType::L) && *f == Fit::Solvable);
-		let fish = (!self.state.grid.has(OBS) && obs_fits).then_some(OBS);
+		let steps = self.state.player.steps;
+		let lowest = self.plan_lowest.map_or(steps, |l| l.min(steps));
+		let fish = draft::fishing(&self.state, fits, lowest);
 		let take_str = |piece: PieceId, dirs: Dirs, gems: u32| {
 			let rotate = match gems {
 				0 => String::new(),
@@ -1005,22 +1009,36 @@ impl Repl {
 		} else {
 			format!(", with {}", ways.join(", or "))
 		};
-		let rec = draft::recommend(&advice, fish, &gems);
-		let _ = match rec {
+		let rec = draft::recommend(&advice, &fish, &gems);
+		let _ = match &rec {
 			Recommendation::Take { piece, dirs, gems } => {
-				writeln!(out, "{}.", capitalize(&take_str(piece, dirs, gems)))
+				writeln!(out, "{}.", capitalize(&take_str(*piece, *dirs, *gems)))
 			}
 			Recommendation::Redraw => writeln!(
 				out,
 				"Nothing offered keeps the grid solvable: redraw{by_counts}. Otherwise take an \
 				 undecided option if there is one."
 			),
-			Recommendation::Fish { target, fallback } => {
+			Recommendation::Fish { targets, fallback } => {
 				let otherwise = match fallback {
-					Some((p, d, g)) => format!("If you can't, {}.", take_str(p, d, g)),
+					Some((p, d, g)) => format!("If you can't, {}.", take_str(*p, *d, *g)),
 					None => "If you can't, nothing offered keeps the grid solvable.".into(),
 				};
-				writeln!(out, "Redraw, fishing for {target}{by_counts}. {otherwise}")
+				let names: Vec<&str> = targets.iter().map(|p| p.short()).collect();
+				let names = match names.split_last() {
+					Some((last, [])) => last.to_string(),
+					Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+					None => unreachable!("fishing for nothing"),
+				};
+				let why = if fish.unless.is_none() {
+					" (steps are low)"
+				} else {
+					""
+				};
+				writeln!(
+					out,
+					"Redraw, fishing for {names}{why}{by_counts}. {otherwise}"
+				)
 			}
 		};
 		// Gems kept for the next needed pieces, besides any piece to take.

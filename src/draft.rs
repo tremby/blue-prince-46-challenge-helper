@@ -15,7 +15,7 @@
 
 use crate::geom::{CellType, Dirs, Pos};
 use crate::grid::{Cell, Grid, Occupant};
-use crate::pieces::{PieceId, ROT};
+use crate::pieces::{DIN, LOK, OBS, PAN, POL, PieceId, ROT, SPR};
 use crate::plan::{Plan, priority};
 use crate::rules::{self, HARD_RULE_PIECES};
 use crate::search::{self, Limits, Outcome};
@@ -371,9 +371,59 @@ pub fn gem_weight(filled: usize) -> f64 {
 	2.0 - t.clamp(0.0, 1.0)
 }
 
-/// When fishing for a piece, take an option keeping the grid solvable of
-/// at least this priority instead.
+/// When fishing for obs, take an option keeping the grid solvable of at
+/// least this priority instead.
 pub const FISH_UNLESS_PRIORITY: f64 = 2.0;
+
+/// Pieces which give steps, or could.
+pub const STEP_PIECES: [PieceId; 5] = [SPR, PAN, DIN, LOK, POL];
+
+/// Steps are critically low when the player has fewer than this, or the
+/// plan expects to go below it. Provisional.
+pub const CRITICAL_STEPS: i32 = 5;
+
+/// Pieces worth redrawing for, and what's worth taking instead.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fishing {
+	/// Pieces which, if offered, are taken over anything else.
+	pub targets: Vec<PieceId>,
+	/// When none is offered, an option of at least this priority is taken
+	/// instead of redrawing; with `None`, nothing is.
+	pub unless: Option<f64>,
+}
+
+/// Whether `piece` could keep the grid solvable in the drafted cell, by
+/// the feasibility checks.
+pub fn could_fit(fits: &[(Candidate, Fit)], piece: PieceId) -> bool {
+	let occ = if HARD_RULE_PIECES.contains(&piece) {
+		Occupant::Piece(piece)
+	} else {
+		Occupant::Any(piece.ctype())
+	};
+	fits.iter()
+		.any(|(c, f)| c.occ == occ && *f == Fit::Solvable)
+}
+
+/// What's worth redrawing for, given the feasibility checks for the drafted
+/// cell, and the fewest steps the player has or is expected to have (from
+/// the plan). With steps critically low, it's any piece which gives steps,
+/// or could, whatever else is offered. Otherwise it's obs, unless
+/// something of [`FISH_UNLESS_PRIORITY`] is offered. Only pieces still to
+/// place, which could keep the grid solvable here, count.
+pub fn fishing(state: &State, fits: &[(Candidate, Fit)], lowest_steps: i32) -> Fishing {
+	let open = |p: &PieceId| !state.grid.has(*p) && could_fit(fits, *p);
+	if lowest_steps < CRITICAL_STEPS {
+		Fishing {
+			targets: STEP_PIECES.iter().copied().filter(open).collect(),
+			unless: None,
+		}
+	} else {
+		Fishing {
+			targets: [OBS].into_iter().filter(open).collect(),
+			unless: Some(FISH_UNLESS_PRIORITY),
+		}
+	}
+}
 
 /// What to do with a draw.
 #[derive(Clone, Debug, PartialEq)]
@@ -386,11 +436,11 @@ pub enum Recommendation {
 	},
 	/// Nothing offered keeps the grid solvable: redraw if possible.
 	Redraw,
-	/// Redraw, hoping for `target`; if that's not possible, take
+	/// Redraw, hoping for one of `targets`; if that's not possible, take
 	/// `fallback` (piece, orientation, gems), if anything keeps the grid
 	/// solvable.
 	Fish {
-		target: PieceId,
+		targets: Vec<PieceId>,
 		fallback: Option<(PieceId, Dirs, u32)>,
 	},
 }
@@ -486,12 +536,11 @@ impl Gems {
 /// The best course. Options which can't be afforded, by the player's
 /// counts, are set aside. Normally, it's the option keeping the grid
 /// solvable with the highest priority, less what the gems it costs count
-/// for (see [`Gems`]); or, if none does, a redraw. When fishing for `fish`
-/// (a piece valuable enough to redraw for, which could keep the grid
-/// solvable here), it's taken if offered, and otherwise a redraw is better,
-/// unless something of at least [`FISH_UNLESS_PRIORITY`] is offered. There's
-/// no fishing for a piece the player can't afford.
-pub fn recommend(advice: &[OptionAdvice], fish: Option<PieceId>, gems: &Gems) -> Recommendation {
+/// for (see [`Gems`]); or, if none does, a redraw. When fishing (see
+/// [`Fishing`]), the best of the targets offered is taken, and if none is,
+/// a redraw is better, unless something of high enough priority is
+/// offered. There's no fishing for pieces the player can't afford.
+pub fn recommend(advice: &[OptionAdvice], fish: &Fishing, gems: &Gems) -> Recommendation {
 	let solvable = || {
 		advice
 			.iter()
@@ -505,14 +554,23 @@ pub fn recommend(advice: &[OptionAdvice], fish: Option<PieceId>, gems: &Gems) ->
 		.map(|(p, d, g, _)| (p, d, g));
 	let take =
 		|(piece, dirs, gems): (PieceId, Dirs, u32)| Recommendation::Take { piece, dirs, gems };
-	let Some(target) = fish.filter(|&t| gems.spend(t, 0) <= gems.have) else {
+	let targets: Vec<PieceId> = fish
+		.targets
+		.iter()
+		.copied()
+		.filter(|&t| gems.spend(t, 0) <= gems.have)
+		.collect();
+	if targets.is_empty() {
 		return best.map_or(Recommendation::Redraw, take);
-	};
-	if let Some(hit) = solvable().filter(|x| x.0 == target).min_by_key(|x| x.2) {
-		return take((hit.0, hit.1, hit.2));
 	}
-	match best {
-		Some(b) if priority(b.0) >= FISH_UNLESS_PRIORITY => take(b),
-		fallback => Recommendation::Fish { target, fallback },
+	let hit = solvable()
+		.filter(|x| targets.contains(&x.0))
+		.max_by(|a, b| score(a).total_cmp(&score(b)).then(b.2.cmp(&a.2)));
+	if let Some((p, d, g, _)) = hit {
+		return take((p, d, g));
+	}
+	match (best, fish.unless) {
+		(Some(b), Some(unless)) if priority(b.0) >= unless => take(b),
+		(fallback, _) => Recommendation::Fish { targets, fallback },
 	}
 }
