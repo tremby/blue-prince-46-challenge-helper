@@ -61,8 +61,8 @@ struct SavedPlayer {
 	rot: Vec<String>,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	spr_entered: bool,
-	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	gal_key: bool,
+	#[serde(default, alias = "gal_key", skip_serializing_if = "std::ops::Not::not")]
+	key8: bool,
 }
 
 fn dir_letters(d: Dirs) -> Vec<String> {
@@ -95,7 +95,7 @@ pub fn to_json(state: &State) -> String {
 			bal_entries: pl.bal_entries,
 			rot: dir_letters(pl.rot),
 			spr_entered: pl.spr_entered,
-			gal_key: pl.gal_key,
+			key8: pl.key8,
 		}),
 		pickups: state
 			.pickups
@@ -161,7 +161,7 @@ pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
 				Dirs::parse(&pl.rot.join(" "))?
 			},
 			spr_entered: pl.spr_entered,
-			gal_key: pl.gal_key,
+			key8: pl.key8,
 		}),
 		None => None,
 	};
@@ -219,8 +219,8 @@ pub fn load_json(state: &mut State, json: &str) -> Result<(), String> {
 		if s.player.rot.is_empty() || !s.grid.has(crate::pieces::ROT) {
 			s.player.rot = s.default_rot();
 		}
-		// Files saved before gal's key was recorded: placing rm8 took it.
-		s.player.gal_key |= s.grid.has(crate::pieces::RM8);
+		// Files saved before key 8 was recorded: placing rm8 took it.
+		s.player.key8 |= s.grid.has(crate::pieces::RM8);
 		Ok(())
 	})
 }

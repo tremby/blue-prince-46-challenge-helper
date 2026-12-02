@@ -615,13 +615,13 @@ impl State {
 			} else {
 				None
 			};
-			if piece == RM8 && !s.player.gal_key {
+			if piece == RM8 && !s.player.key8 {
 				return Err(match s.grid.find(GAL) {
 					Some(gal) => format!(
-						"rm8 needs gal's key: walk into gal first (goto {gal}), or place from a cell \
+						"rm8 needs key 8: walk into gal first (goto {gal}), or place from a cell \
 						 the way to which passes through it."
 					),
-					None => "rm8 needs gal's key, from gal, which isn't placed yet.".into(),
+					None => "rm8 needs key 8, from gal, which isn't placed yet.".into(),
 				});
 			}
 			let gems = &mut s.resources.counts[GEMS];

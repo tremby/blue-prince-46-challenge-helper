@@ -57,7 +57,7 @@ fn prerequisites() {
 	let mut s = State::new();
 	assert!(s.place(c("C8"), d("WS"), pieces::RM8, None).is_err());
 	s.place(c("C2"), d("NS"), pieces::GAL, None).unwrap();
-	// gal has to be walked into, for its key.
+	// gal has to be walked into, for key 8.
 	assert!(s.place(c("C8"), d("WS"), pieces::RM8, None).is_err());
 	s.move_to(c("C2")).unwrap();
 	s.place(c("C8"), d("WS"), pieces::RM8, None).unwrap();
@@ -403,11 +403,11 @@ fn plans_follow_priorities() {
 	}
 }
 
-/// Plans fetch gal's key before placing rm8, and the plan replays.
+/// Plans fetch key 8 from gal before placing rm8, and the plan replays.
 #[test]
-fn plan_fetches_gal_key() {
+fn plan_fetches_key8() {
 	let mut s = placed(&[("B1", "EW", "gal")]);
-	assert!(!s.player.gal_key);
+	assert!(!s.player.key8);
 	let limits = Limits {
 		nodes: u64::MAX,
 		time: Duration::from_secs(60),
@@ -430,15 +430,27 @@ fn plan_fetches_gal_key() {
 		s.apply_step(st).unwrap();
 	}
 	assert_eq!(s.player, plan.final_player);
-	assert!(s.player.gal_key);
+	assert!(s.player.key8);
 }
 
 #[test]
-fn gal_key_saved() {
+fn key8_saved() {
 	let mut s = placed(&[("B1", "EW", "gal")]);
 	s.move_to(c("B1")).unwrap();
-	assert!(s.player.gal_key);
+	assert!(s.player.key8);
 	let mut t = State::new();
 	pipes::save::load_json(&mut t, &pipes::save::to_json(&s)).unwrap();
-	assert!(t.player.gal_key);
+	assert!(t.player.key8);
+}
+
+/// Saved under its earlier name.
+#[test]
+fn key8_old_name_loads() {
+	let mut s = placed(&[("B1", "EW", "gal")]);
+	s.move_to(c("B1")).unwrap();
+	let json = pipes::save::to_json(&s).replace("\"key8\"", "\"gal_key\"");
+	assert!(json.contains("gal_key"));
+	let mut t = State::new();
+	pipes::save::load_json(&mut t, &json).unwrap();
+	assert!(t.player.key8);
 }

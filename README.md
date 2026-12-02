@@ -84,7 +84,7 @@ Rules checked at placement time, with reasons given if a placement is refused:
 
 - position rules: `rm8` in row 8; `gar` in A4–A8; `mir` off the edges; `boi` not in rows 1 or 9;
 - `gar` points right or down;
-- `rm8` can only be placed with `gal`'s key, picked up on first walking into `gal` (placing `gal`
+- `rm8` can only be placed with key 8, picked up on first walking into `gal` (placing `gal`
   isn't enough), and its other connection must be to the right of the way you walked in;
 - `lok`, `pmp`, and `sau` can only be placed once `pol` is in the grid;
 - `boi`'s connection immediately counter-clockwise of its gap can't be the one placed from;
@@ -115,8 +115,8 @@ and `spr` itself included; that's added automatically.
 Running out of steps ends the game, except on the step into `spr`, which may take them to 0; a walk
 which runs out on the way to `spr` gets no bonus.
 Other steps picked up are recorded with `pickup`.
-Walking into `gal` picks up its key, needed to place `rm8`; the status line says whether you have
-it.
+Walking into `gal` picks up key 8, a special item needed to place `rm8` (and not one of the keys
+counted with `res`); the status line says whether you have it.
 
 
 `rot` is an X as far as the rules and the search go, but at any moment it can only be walked into
@@ -173,7 +173,7 @@ clockwise, through the legal ones, for a gem each (free when drafting from `rot`
 Redraws are sometimes possible.
 Some pieces cost gems, paid on committing to one (`place`), unless you have the bracelet; a draw
 may offer pieces you can't afford.
-`rm8` is never drawn: it's placed with the key from `gal`, used at a locked edge pointing into
+`rm8` is never drawn: it's placed with key 8, from `gal`, used at a locked edge pointing into
 row 8.
 So `draw` won't take it, and when it could go in the drafted cell, `draft` says to `place rm8` if
 the edge is locked.
@@ -286,7 +286,7 @@ Pruning, roughly in order of importance:
   Candidates costing more than their cell's minimum plus the remaining slack are dropped before
   choosing which cell to branch on, which turns most choices into forced moves.
 - **Order rules already hopeless,** e.g. `rm8` whose only valid source side leads to a region
-  with no entry and nothing left open, or `gal` only reachable through `rm8` (since its key is
+  with no entry and nothing left open, or `gal` only reachable through `rm8` (since key 8 is
   needed first).
   Once the entries are joined (and so the grid is a tree), `rm8` and `boi` must also suit the
   side they join through.
@@ -368,7 +368,7 @@ since until then it's just some I as far as the search goes.
 Its bonus grows as the grid fills, so it's kept in reserve: a walk which would take steps below 1
 goes by way of `spr` first, if that leaves more.
 Walks which happen to pass through it pick it up anyway.
-Likewise, without `gal`'s key, `rm8` is placed after a walk by way of `gal`, unless the walk passes
+Likewise, without key 8, `rm8` is placed after a walk by way of `gal`, unless the walk passes
 through it anyway; the plan says so.
 
 Then it decides identities for the placeholders: `bal` to an I cell the plan never walks into (or

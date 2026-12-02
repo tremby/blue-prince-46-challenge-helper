@@ -71,8 +71,8 @@ Commands (short forms in brackets):
   pickup <what> <steps>    Record steps picked up (from lunch, dinner, pan,
                            obs, lok, mir, or other). spr's bonus is picked
                            up automatically on first walking into it: as
-                           many steps as there are filled cells. gal's key
-                           (for rm8) is picked up on first walking into gal.
+                           many steps as there are filled cells. Key 8 (for
+                           rm8) is picked up on first walking into gal.
   pickups                  List the steps picked up.
   res [<resource> <n | +n | -n> ...]
                            Show, set, or adjust resource counts (dice, coins,
@@ -317,7 +317,7 @@ fn capitalize(s: &str) -> String {
 
 fn suggestion_str(s: &Suggestion) -> String {
 	let mark = if s.important { " (matters)" } else { "" };
-	let key = if s.piece == RM8 { " with the key" } else { "" };
+	let key = if s.piece == RM8 { " with key 8" } else { "" };
 	format!("{} from {} for {}{key}{mark}", s.cell, s.from, s.piece)
 }
 
@@ -386,10 +386,10 @@ impl Repl {
 			Some(pos) => format!("; rot at {pos} {}", rot_open(p.rot)),
 			None => String::new(),
 		};
-		let key = if p.gal_key {
-			"; gal's key held"
+		let key = if p.key8 {
+			"; key 8 held"
 		} else if self.state.grid.has(GAL) && !self.state.grid.has(RM8) {
-			"; gal's key not taken yet"
+			"; key 8 not taken from gal yet"
 		} else {
 			""
 		};
@@ -879,11 +879,11 @@ impl Repl {
 		{
 			let _ = writeln!(
 				out,
-				"rm8 is never drawn: if this edge is locked, place it with gal's key ('place rm8'){}.",
-				if self.state.player.gal_key {
+				"rm8 is never drawn: if this edge is locked, place it with key 8 ('place rm8'){}.",
+				if self.state.player.key8 {
 					""
 				} else {
-					"; you'd need to fetch the key from gal first"
+					"; you'd need to fetch key 8 from gal first"
 				}
 			);
 		}
@@ -912,7 +912,7 @@ impl Repl {
 							s.dirs,
 							if s.important { ", which matters" } else { "" },
 							if s.piece == RM8 {
-								" (placed with gal's key, if the edge is locked)"
+								" (placed with key 8, if the edge is locked)"
 							} else {
 								""
 							}
@@ -1608,7 +1608,7 @@ impl Repl {
 				.via
 				.is_some_and(|v| plan.layout.get(v).is_some_and(|c| c.occ.is(GAL)));
 			if via_gal {
-				notes += "  (by way of gal, for its key)";
+				notes += "  (by way of gal, for key 8)";
 			}
 			if st.spr_bonus > 0 {
 				let via = if st.via.is_some() && !via_gal {

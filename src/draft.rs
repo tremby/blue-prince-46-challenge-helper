@@ -206,7 +206,7 @@ pub fn parse_draw(state: &State, words: &[String]) -> Result<DrawOptions, String
 		let piece = PieceId::resolve(name)?;
 		if piece == RM8 {
 			return Err(
-				"rm8 is never drawn: it's placed with gal's key, at a locked edge ('place rm8')."
+				"rm8 is never drawn: it's placed with key 8 (from gal), at a locked edge ('place rm8')."
 					.into(),
 			);
 		}

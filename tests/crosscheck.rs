@@ -137,9 +137,9 @@ fn state_of(case: &Case) -> State {
 		elevator: elevator(&case.player.elevator),
 		bal_entries: case.player.bal_entries,
 		rot: Dirs::ALL,
-		// The Python version had no spr bonus, nor gal's key.
+		// The Python version had no spr bonus, nor key 8.
 		spr_entered: true,
-		gal_key: true,
+		key8: true,
 	};
 	s
 }

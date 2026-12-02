@@ -163,7 +163,7 @@ fn walk_via(
 /// The walk to `src`, to place rm8 if `rm8`. spr's bonus grows as the grid
 /// fills, so it's kept in reserve: if the walk would take steps below 1,
 /// and spr is placed but its bonus not yet taken, the walk goes by way of
-/// spr if that leaves more steps. Placing rm8 needs gal's key, so without
+/// spr if that leaves more steps. Placing rm8 needs key 8 (from gal), so without
 /// it, the walk goes by way of gal (if it doesn't pass through anyway).
 fn walk_to(
 	grid: &Grid,
@@ -184,9 +184,9 @@ fn walk_to(
 		spr_bonus: bonus,
 		path: route.path,
 	};
-	if rm8 && !direct.gal_key {
+	if rm8 && !direct.key8 {
 		return walk_via(grid, reach, routes, player, grid.find(GAL)?, src)
-			.filter(|w| w.player.gal_key);
+			.filter(|w| w.player.key8);
 	}
 	let Some(spr) = grid.find(SPR) else {
 		return Some(plain);
@@ -221,8 +221,8 @@ fn simulate(
 		let routes = Routes::new(&grid, &reach, player.pos, player.elevator, player.rot);
 		// Priorities buy less walking as steps run short.
 		let scarcity = weighting * (player.steps.max(0) as f64 / PRIORITY_FULL_STEPS).min(1.0);
-		// Without gal's key, rm8 is placed after a walk by way of gal.
-		let gal_routes = if player.gal_key {
+		// Without key 8, rm8 is placed after a walk by way of gal.
+		let gal_routes = if player.key8 {
 			None
 		} else {
 			grid.find(GAL).and_then(|gal| {
@@ -237,7 +237,7 @@ fn simulate(
 		for pos in iter_bits(todo) {
 			let cell = layout.get(pos).unwrap();
 			for src in rules::legal_sources(&grid, &reach, pos, cell.dirs, cell.occ) {
-				let w = if cell.occ.is(RM8) && !player.gal_key {
+				let w = if cell.occ.is(RM8) && !player.key8 {
 					gal_routes
 						.as_ref()
 						.and_then(|(to_gal, from_gal)| Some(to_gal + from_gal.weight_to(src)?))

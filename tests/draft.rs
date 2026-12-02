@@ -437,7 +437,7 @@ fn fishing_for_steps() {
 	));
 }
 
-/// rm8 is never drawn, but placed with gal's key during a draft.
+/// rm8 is never drawn, but placed with key 8 during a draft.
 #[test]
 fn rm8_not_drawn() {
 	let mut s = State::new();
@@ -445,13 +445,13 @@ fn rm8_not_drawn() {
 	s.start_draft(c("C8"), None).unwrap();
 	let err = draft::parse_draw(&s, &words("rm8")).unwrap_err();
 	assert!(err.contains("never drawn"), "{err}");
-	// Not without gal's key.
+	// Not without key 8.
 	let err = s.place(c("C8"), d("WS"), pieces::RM8, None).unwrap_err();
-	assert!(err.contains("gal's key"), "{err}");
+	assert!(err.contains("key 8"), "{err}");
 	assert!(s.draft.is_some());
 	s.cancel_draft().unwrap();
 	s.move_to(c("C2")).unwrap();
-	assert!(s.player.gal_key);
+	assert!(s.player.key8);
 	s.start_draft(c("C8"), None).unwrap();
 	s.place(c("C8"), d("WS"), pieces::RM8, None).unwrap();
 	assert!(s.draft.is_none());
