@@ -5,7 +5,7 @@ use crate::checks;
 use crate::draft::{self, Candidate, Fit, Recommendation, Suggestion};
 use crate::geom::{CellType, Dir, Dirs, Pos, iter_bits};
 use crate::grid::{ENT_POS, FOU_POS, Grid, Occupant};
-use crate::pieces::{OBS, PieceId, RM8, ROT, Role, SPR, STU};
+use crate::pieces::{GAL, OBS, PieceId, RM8, ROT, Role, SPR, STU};
 use crate::plan::{self, PlanStep};
 use crate::render::{self, RESET};
 use crate::rules::{self, Elevator, Hop, Route};
@@ -39,7 +39,7 @@ Commands (short forms in brackets):
       to place, and an L could go here, it says to redraw (fishing for obs)
       unless obs is offered, or something of priority 2 or more (and if
       you have a gem for obs). With steps critically low (under 5, now or
-      by the plan), it fishes for obs and then pieces giving steps (spr,
+      within the plan's next 3 placements), it fishes for obs and then pieces giving steps (spr,
       pan, din, lok, pol) which could go here, whatever else is offered;
       under 3, only the latter.
   place [p] <cell> <piece> [dirs] [from <cell>]
@@ -71,7 +71,8 @@ Commands (short forms in brackets):
   pickup <what> <steps>    Record steps picked up (from lunch, dinner, pan,
                            obs, lok, mir, or other). spr's bonus is picked
                            up automatically on first walking into it: as
-                           many steps as there are filled cells.
+                           many steps as there are filled cells. gal's key
+                           (for rm8) is picked up on first walking into gal.
   pickups                  List the steps picked up.
   res [<resource> <n | +n | -n> ...]
                            Show, set, or adjust resource counts (dice, coins,
@@ -134,7 +135,8 @@ pub struct Repl {
 	fits: Option<FitsCache>,
 	/// The pieces of the last quick plan, in order: what's expected next.
 	plan_order: Vec<PieceId>,
-	/// The fewest steps the last quick plan expects to have.
+	/// The fewest steps the last quick plan expects to have over its next
+	/// few placements.
 	plan_lowest: Option<i32>,
 }
 
@@ -384,6 +386,13 @@ impl Repl {
 			Some(pos) => format!("; rot at {pos} {}", rot_open(p.rot)),
 			None => String::new(),
 		};
+		let key = if p.gal_key {
+			"; gal's key held"
+		} else if self.state.grid.has(GAL) && !self.state.grid.has(RM8) {
+			"; gal's key not taken yet"
+		} else {
+			""
+		};
 		let spr = if p.spr_entered {
 			"; spr's bonus taken"
 		} else if self.state.grid.has(SPR) {
@@ -392,7 +401,7 @@ impl Repl {
 			""
 		};
 		format!(
-			"You're in {} with {} step(s) left; elevator {}; bal entered {} time(s){rot}{spr}.",
+			"You're in {} with {} step(s) left; elevator {}; bal entered {} time(s){rot}{spr}{key}.",
 			p.pos, p.steps, p.elevator, p.bal_entries
 		)
 	}
@@ -774,7 +783,12 @@ impl Repl {
 			match (v.plan, v.result.outcome) {
 				(Some(plan), _) => {
 					self.plan_order = plan.steps.iter().filter_map(|st| st.occ.piece()).collect();
-					self.plan_lowest = Some(plan.lowest_steps());
+					self.plan_lowest = plan
+						.steps
+						.iter()
+						.take(draft::NEAR_STEPS)
+						.map(|st| st.steps_left)
+						.min();
 					Ok(draft::suggestions(&plan, 3))
 				}
 				(None, Outcome::Unsat) => Err("No way to complete the grid from here.".into()),
@@ -865,7 +879,12 @@ impl Repl {
 		{
 			let _ = writeln!(
 				out,
-				"rm8 is never drawn: if this edge is locked, place it with gal's key ('place rm8')."
+				"rm8 is never drawn: if this edge is locked, place it with gal's key ('place rm8'){}.",
+				if self.state.player.gal_key {
+					""
+				} else {
+					"; you'd need to fetch the key from gal first"
+				}
 			);
 		}
 	}
@@ -1585,8 +1604,14 @@ impl Repl {
 			if st.bal_entries > 0 {
 				notes += "  (enters bal)";
 			}
+			let via_gal = st
+				.via
+				.is_some_and(|v| plan.layout.get(v).is_some_and(|c| c.occ.is(GAL)));
+			if via_gal {
+				notes += "  (by way of gal, for its key)";
+			}
 			if st.spr_bonus > 0 {
-				let via = if st.via.is_some() {
+				let via = if st.via.is_some() && !via_gal {
 					"by way of spr, "
 				} else {
 					""

@@ -445,6 +445,14 @@ fn rm8_not_drawn() {
 	s.start_draft(c("C8"), None).unwrap();
 	let err = draft::parse_draw(&s, &words("rm8")).unwrap_err();
 	assert!(err.contains("never drawn"), "{err}");
+	// Not without gal's key.
+	let err = s.place(c("C8"), d("WS"), pieces::RM8, None).unwrap_err();
+	assert!(err.contains("gal's key"), "{err}");
+	assert!(s.draft.is_some());
+	s.cancel_draft().unwrap();
+	s.move_to(c("C2")).unwrap();
+	assert!(s.player.gal_key);
+	s.start_draft(c("C8"), None).unwrap();
 	s.place(c("C8"), d("WS"), pieces::RM8, None).unwrap();
 	assert!(s.draft.is_none());
 }

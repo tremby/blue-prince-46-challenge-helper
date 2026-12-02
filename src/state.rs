@@ -4,7 +4,7 @@
 
 use crate::geom::{CellType, Dir, Dirs, Pos};
 use crate::grid::{Cell, ENT_POS, Grid, Occupant};
-use crate::pieces::{PieceId, ROT};
+use crate::pieces::{GAL, PieceId, RM8, ROT};
 use crate::plan::PlanStep;
 use crate::rules::{self, Elevator, Player, Problem, Reach, Route, Routes};
 
@@ -615,6 +615,15 @@ impl State {
 			} else {
 				None
 			};
+			if piece == RM8 && !s.player.gal_key {
+				return Err(match s.grid.find(GAL) {
+					Some(gal) => format!(
+						"rm8 needs gal's key: walk into gal first (goto {gal}), or place from a cell \
+						 the way to which passes through it."
+					),
+					None => "rm8 needs gal's key, from gal, which isn't placed yet.".into(),
+				});
+			}
 			let gems = &mut s.resources.counts[GEMS];
 			*gems = (*gems - cost - rotating).max(0);
 			s.grid.set(

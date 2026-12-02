@@ -517,18 +517,29 @@ pub struct Player {
 	pub rot: Dirs,
 	/// Whether spr has been walked into, and so its bonus taken.
 	pub spr_entered: bool,
+	/// Whether gal has been walked into, and so its key (needed to place
+	/// rm8) taken.
+	pub gal_key: bool,
 }
 
 impl Player {
 	/// Walk `route` on `grid`: spend the steps, and pick up spr's bonus on
 	/// first walking into it, as many steps as there are filled cells
-	/// (fixed ones and spr itself included). Returns the bonus.
+	/// (fixed ones and spr itself included). Returns the bonus. Walking into
+	/// gal takes its key.
 	///
 	/// Running out of steps ends the game, except on the step into spr,
 	/// which may take them to 0. So there's no bonus if the walk runs out
-	/// on the way to spr: the player never gets there.
+	/// on the way to spr, nor key if it runs out by gal: the player never
+	/// gets there.
 	pub fn walk(&mut self, grid: &Grid, route: &Route) -> u32 {
 		let start = self.steps;
+		let reaches_gal = grid
+			.find(GAL)
+			.and_then(|gal| (1..route.path.len()).find(|&i| route.path[i].0 == gal));
+		if reaches_gal.is_some_and(|i| start - route.steps_at[i] as i32 >= 1) {
+			self.gal_key = true;
+		}
 		self.pos = route.path.last().map_or(self.pos, |&(p, _)| p);
 		self.steps -= route.steps as i32;
 		self.bal_entries += route.bal_entries;
@@ -560,6 +571,7 @@ impl Default for Player {
 			bal_entries: 0,
 			rot: Dirs::NONE,
 			spr_entered: false,
+			gal_key: false,
 		}
 	}
 }

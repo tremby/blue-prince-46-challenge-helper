@@ -57,6 +57,9 @@ fn prerequisites() {
 	let mut s = State::new();
 	assert!(s.place(c("C8"), d("WS"), pieces::RM8, None).is_err());
 	s.place(c("C2"), d("NS"), pieces::GAL, None).unwrap();
+	// gal has to be walked into, for its key.
+	assert!(s.place(c("C8"), d("WS"), pieces::RM8, None).is_err());
+	s.move_to(c("C2")).unwrap();
 	s.place(c("C8"), d("WS"), pieces::RM8, None).unwrap();
 	assert!(s.place(c("D1"), d("W"), pieces::SAU, None).is_err());
 }
@@ -398,4 +401,44 @@ fn plans_follow_priorities() {
 	] {
 		assert!(at(pieces::CCK) < at(d), "cck after {d}");
 	}
+}
+
+/// Plans fetch gal's key before placing rm8, and the plan replays.
+#[test]
+fn plan_fetches_gal_key() {
+	let mut s = placed(&[("B1", "EW", "gal")]);
+	assert!(!s.player.gal_key);
+	let limits = Limits {
+		nodes: u64::MAX,
+		time: Duration::from_secs(60),
+		workers: 1,
+	};
+	let v = search::verify(&s.grid, s.player, limits);
+	let plan = v.plan.expect("a plan");
+	let rm8 = plan
+		.steps
+		.iter()
+		.position(|st| st.occ.is(pipes::pieces::RM8))
+		.expect("rm8 placed");
+	assert!(
+		plan.steps[..=rm8]
+			.iter()
+			.any(|st| st.path[1..].iter().any(|&(p, _)| p == c("B1"))),
+		"gal entered by rm8"
+	);
+	for st in &plan.steps {
+		s.apply_step(st).unwrap();
+	}
+	assert_eq!(s.player, plan.final_player);
+	assert!(s.player.gal_key);
+}
+
+#[test]
+fn gal_key_saved() {
+	let mut s = placed(&[("B1", "EW", "gal")]);
+	s.move_to(c("B1")).unwrap();
+	assert!(s.player.gal_key);
+	let mut t = State::new();
+	pipes::save::load_json(&mut t, &pipes::save::to_json(&s)).unwrap();
+	assert!(t.player.gal_key);
 }

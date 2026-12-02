@@ -578,7 +578,9 @@ impl Search<'_> {
 
 	/// Order rules already certain to fail, whatever is placed later: rm8 or
 	/// boi with no side left it could be placed from, or gal (pol) with no
-	/// way left to be reached except through rm8 (lok, pmp, sau).
+	/// way left to be reached except through rm8 (lok, pmp, sau). For gal,
+	/// that follows from rm8 needing gal's key, from walking into gal: paths
+	/// once walked stay open, so the way in can't have been through rm8.
 	fn order_hopeless(&self, links: Links) -> bool {
 		for p in [RM8, pieces::BOI] {
 			if let Some(pos) = self.grid.find(p) {

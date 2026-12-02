@@ -385,8 +385,14 @@ pub const FISH_UNLESS_PRIORITY: f64 = 2.0;
 pub const STEP_PIECES: [PieceId; 5] = [SPR, PAN, DIN, LOK, POL];
 
 /// Steps are critically low when the player has fewer than this, or the
-/// plan expects to go below it. Provisional.
+/// plan expects to go below it within its next [`NEAR_STEPS`] placements.
+/// Provisional.
 pub const CRITICAL_STEPS: i32 = 5;
+
+/// How many placements ahead the plan counts when judging whether steps
+/// are critically low. Plans further ahead are too pessimistic, not
+/// counting on steps picked up along the way (other than spr's).
+pub const NEAR_STEPS: usize = 3;
 
 /// Below this many steps (now or by the plan), only steps matter: not
 /// even obs, whose cheap redraws would otherwise help fish for them.

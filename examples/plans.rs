@@ -24,6 +24,8 @@ fn main() {
 		let mut rng = fastrand::Rng::with_seed(seed);
 		let target = rng.usize(0..40);
 		let mut s = State::new();
+		// The Python version has no gal's key.
+		s.player.gal_key = true;
 		let mut tries = 0;
 		while s.grid.len() < target + 3 && tries < 300 {
 			tries += 1;

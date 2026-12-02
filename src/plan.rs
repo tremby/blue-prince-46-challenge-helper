@@ -134,12 +134,46 @@ struct Walk {
 	path: Vec<(Pos, Hop)>,
 }
 
-/// The walk to `src`. spr's bonus grows as the grid fills, so it's kept
-/// in reserve: if the walk would take steps below 1, and spr is placed but
-/// its bonus not yet taken, the walk goes by way of spr if that leaves more
-/// steps.
-fn walk_to(grid: &Grid, reach: &rules::Reach, routes: &Routes, player: Player, src: Pos) -> Walk {
-	let route = routes.to(src).unwrap();
+/// The walk to `src` by way of `via`, if there is one.
+fn walk_via(
+	grid: &Grid,
+	reach: &rules::Reach,
+	routes: &Routes,
+	player: Player,
+	via: Pos,
+	src: Pos,
+) -> Option<Walk> {
+	let first = routes.to(via)?;
+	let mut p = player;
+	let bonus = p.walk(grid, &first);
+	let second = Routes::new(grid, reach, via, p.elevator, p.rot).to(src)?;
+	let bonus = bonus + p.walk(grid, &second);
+	let mut path = first.path;
+	path.extend_from_slice(&second.path[1..]);
+	Some(Walk {
+		player: p,
+		steps: first.steps + second.steps,
+		bal_entries: first.bal_entries + second.bal_entries,
+		via: Some(via),
+		spr_bonus: bonus,
+		path,
+	})
+}
+
+/// The walk to `src`, to place rm8 if `rm8`. spr's bonus grows as the grid
+/// fills, so it's kept in reserve: if the walk would take steps below 1,
+/// and spr is placed but its bonus not yet taken, the walk goes by way of
+/// spr if that leaves more steps. Placing rm8 needs gal's key, so without
+/// it, the walk goes by way of gal (if it doesn't pass through anyway).
+fn walk_to(
+	grid: &Grid,
+	reach: &rules::Reach,
+	routes: &Routes,
+	player: Player,
+	src: Pos,
+	rm8: bool,
+) -> Option<Walk> {
+	let route = routes.to(src)?;
 	let mut direct = player;
 	let bonus = direct.walk(grid, &route);
 	let plain = Walk {
@@ -150,33 +184,19 @@ fn walk_to(grid: &Grid, reach: &rules::Reach, routes: &Routes, player: Player, s
 		spr_bonus: bonus,
 		path: route.path,
 	};
+	if rm8 && !direct.gal_key {
+		return walk_via(grid, reach, routes, player, grid.find(GAL)?, src)
+			.filter(|w| w.player.gal_key);
+	}
 	let Some(spr) = grid.find(SPR) else {
-		return plain;
+		return Some(plain);
 	};
 	if direct.steps >= 1 || player.spr_entered || spr == src {
-		return plain;
+		return Some(plain);
 	}
-	let Some(first) = routes.to(spr) else {
-		return plain;
-	};
-	let mut detour = player;
-	let bonus = detour.walk(grid, &first);
-	let Some(second) = Routes::new(grid, reach, spr, detour.elevator, detour.rot).to(src) else {
-		return plain;
-	};
-	detour.walk(grid, &second);
-	if detour.steps <= direct.steps {
-		return plain;
-	}
-	let mut path = first.path;
-	path.extend_from_slice(&second.path[1..]);
-	Walk {
-		player: detour,
-		steps: first.steps + second.steps,
-		bal_entries: first.bal_entries + second.bal_entries,
-		via: Some(spr),
-		spr_bonus: bonus,
-		path,
+	match walk_via(grid, reach, routes, player, spr, src) {
+		Some(detour) if detour.player.steps > direct.steps => Some(detour),
+		_ => Some(plain),
 	}
 }
 
@@ -201,11 +221,30 @@ fn simulate(
 		let routes = Routes::new(&grid, &reach, player.pos, player.elevator, player.rot);
 		// Priorities buy less walking as steps run short.
 		let scarcity = weighting * (player.steps.max(0) as f64 / PRIORITY_FULL_STEPS).min(1.0);
+		// Without gal's key, rm8 is placed after a walk by way of gal.
+		let gal_routes = if player.gal_key {
+			None
+		} else {
+			grid.find(GAL).and_then(|gal| {
+				let to_gal = routes.to(gal)?;
+				let mut p = player;
+				p.walk(&grid, &to_gal);
+				let from_gal = Routes::new(&grid, &reach, gal, p.elevator, p.rot);
+				Some((to_gal.weight, from_gal))
+			})
+		};
 		let mut best: Option<((bool, f64, usize), Pos, Pos)> = None;
 		for pos in iter_bits(todo) {
 			let cell = layout.get(pos).unwrap();
 			for src in rules::legal_sources(&grid, &reach, pos, cell.dirs, cell.occ) {
-				let Some(w) = routes.weight_to(src) else {
+				let w = if cell.occ.is(RM8) && !player.gal_key {
+					gal_routes
+						.as_ref()
+						.and_then(|(to_gal, from_gal)| Some(to_gal + from_gal.weight_to(src)?))
+				} else {
+					routes.weight_to(src)
+				};
+				let Some(w) = w else {
 					continue;
 				};
 				let mut weight = w as f64;
@@ -236,7 +275,7 @@ fn simulate(
 			pos,
 			cell,
 			src,
-		));
+		)?);
 		todo &= !pos.bit();
 		steps.last_mut().unwrap().priority = match cell.occ {
 			Occupant::Piece(p) => priority(p),
@@ -256,8 +295,8 @@ fn take_step(
 	pos: Pos,
 	cell: Cell,
 	src: Pos,
-) -> PlanStep {
-	let walk = walk_to(grid, reach, routes, *player, src);
+) -> Option<PlanStep> {
+	let walk = walk_to(grid, reach, routes, *player, src, cell.occ.is(RM8))?;
 	*player = walk.player;
 	grid.set(
 		pos,
@@ -271,7 +310,7 @@ fn take_step(
 		// known until it's offered.
 		player.rot = Dirs::of(&[pos.direction_to(src).unwrap()]);
 	}
-	PlanStep {
+	Some(PlanStep {
 		pos,
 		dirs: cell.dirs,
 		occ: cell.occ,
@@ -286,7 +325,7 @@ fn take_step(
 			Occupant::Piece(p) => priority(p),
 			Occupant::Any(_) => 0.0,
 		},
-	}
+	})
 }
 
 /// Make the same placements again, from the same sources, with `layout`'s
@@ -299,7 +338,6 @@ fn recost(grid: &Grid, player: Player, layout: &Grid, steps: &[PlanStep]) -> Opt
 	for st in steps {
 		let reach = rules::reach(&grid);
 		let routes = Routes::new(&grid, &reach, player.pos, player.elevator, player.rot);
-		routes.weight_to(st.source)?;
 		let cell = *layout.get(st.pos).unwrap();
 		out.push(take_step(
 			&mut grid,
@@ -309,7 +347,7 @@ fn recost(grid: &Grid, player: Player, layout: &Grid, steps: &[PlanStep]) -> Opt
 			st.pos,
 			cell,
 			st.source,
-		));
+		)?);
 	}
 	Some((out, player))
 }

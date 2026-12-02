@@ -84,8 +84,8 @@ Rules checked at placement time, with reasons given if a placement is refused:
 
 - position rules: `rm8` in row 8; `gar` in A4–A8; `mir` off the edges; `boi` not in rows 1 or 9;
 - `gar` points right or down;
-- `rm8` can only be placed once `gal` is in the grid, and its other connection must be to the
-  right of the way you walked in;
+- `rm8` can only be placed with `gal`'s key, picked up on first walking into `gal` (placing `gal`
+  isn't enough), and its other connection must be to the right of the way you walked in;
 - `lok`, `pmp`, and `sau` can only be placed once `pol` is in the grid;
 - `boi`'s connection immediately counter-clockwise of its gap can't be the one placed from;
 - `mir` is a dead end until it's accessed via dangling connections pointing at its opposite side
@@ -115,6 +115,9 @@ and `spr` itself included; that's added automatically.
 Running out of steps ends the game, except on the step into `spr`, which may take them to 0; a walk
 which runs out on the way to `spr` gets no bonus.
 Other steps picked up are recorded with `pickup`.
+Walking into `gal` picks up its key, needed to place `rm8`; the status line says whether you have
+it.
+
 
 `rot` is an X as far as the rules and the search go, but at any moment it can only be walked into
 through two adjacent sides, an L.
@@ -220,7 +223,8 @@ counts half a step.
 `obs` is worth fishing for: while it's still to place, and an L in the drafted cell could keep the
 grid solvable, the advice is to redraw unless `obs` is offered, or something of priority 2 or
 more (`cck` or `gar`), also saying what to take if you can't.
-When steps are critically low (you have fewer than 5, or the quick plan expects to go below 5),
+When steps are critically low (you have fewer than 5, or the quick plan expects to go below 5
+within its next 3 placements; further ahead, plans are too pessimistic, not counting on pickups),
 it fishes for `obs` first (its cheap redraws make fishing for steps easier next time), and then
 for pieces which give steps, or could: `spr`, `pan`, `din`, `lok`, and `pol`.
 Below 3, it's only the latter.
@@ -282,7 +286,8 @@ Pruning, roughly in order of importance:
   Candidates costing more than their cell's minimum plus the remaining slack are dropped before
   choosing which cell to branch on, which turns most choices into forced moves.
 - **Order rules already hopeless,** e.g. `rm8` whose only valid source side leads to a region
-  with no entry and nothing left open, or `gal` only reachable through `rm8`.
+  with no entry and nothing left open, or `gal` only reachable through `rm8` (since its key is
+  needed first).
   Once the entries are joined (and so the grid is a tree), `rm8` and `boi` must also suit the
   side they join through.
 - **Chessboard balance.**
@@ -363,6 +368,8 @@ since until then it's just some I as far as the search goes.
 Its bonus grows as the grid fills, so it's kept in reserve: a walk which would take steps below 1
 goes by way of `spr` first, if that leaves more.
 Walks which happen to pass through it pick it up anyway.
+Likewise, without `gal`'s key, `rm8` is placed after a walk by way of `gal`, unless the walk passes
+through it anyway; the plan says so.
 
 Then it decides identities for the placeholders: `bal` to an I cell the plan never walks into (or
 the one entered least and latest), `frz` to the D cell nearest `sau`, and the rest by priority,
