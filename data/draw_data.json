@@ -9,10 +9,11 @@
 			"I": "Inference by the research session; not stated by a source",
 			"P": "User-supplied spreadsheet (appears to be the same data the wiki cites for its rarity table); treated as primary",
 			"U": "User-supplied patch 1.7 community post on Conditional Filters; trusted by the user; overrides P and W where they differ (same author as R). URL: https://www.reddit.com/r/BluePrince/comments/1m4eer1/drafting_mechanics_conditional_filters_making/",
-			"R": "User-supplied Reddit thread by TFMurphy on room-deck drafting (code reading, 1.05.1, Runback section updated later); supersedes W where they differ. URL: https://www.reddit.com/r/BluePrince/comments/1lu20ky/drafting_mechanics_drawing_from_the_room_decks/"
+			"R": "User-supplied Reddit thread by TFMurphy on room-deck drafting (code reading, 1.05.1, Runback section updated later); supersedes W where they differ. URL: https://www.reddit.com/r/BluePrince/comments/1lu20ky/drafting_mechanics_drawing_from_the_room_decks/",
+			"T": "User-supplied TFMurphy posts (same author as R and U): \"Dynamic Rarity -- Room Rarity Changes behind the scenes\" (updated for 1.7.3) and \"V Mode -- What it is and what Day 1 Trophy hunters should know about it\". Supersede W on dynamic rarity where they differ."
 		},
 		"known_gaps": [
-			"Day-bracket boundaries for the rarity table (Fextralife: Days 1-5, 6-24, 25+) are not stated in the sheet.",
+			"Day-bracket boundaries for the rarity table (Fextralife: Days 1-5, 6-24, 25+) are not stated in the sheet; T (V Mode post) corroborates Week 2 rates as usually Days 6-24.",
 			"Fextralife disagrees with the sheet for late slot 3 at ranks 6-9 (possible newer patch). Sheet used as primary.",
 			"Wiki pages were read via a summarising tool, so wiki-sourced numbers should be spot-checked.",
 			"Priority filters: timing is per slot Draw 1 (U); the deck-size check counts accepted cards (R).",
@@ -27,7 +28,8 @@
 			"2026-12-02 rev 2: patch 1.7 values (Blueprints 40%, Shops 30%, Secret Passage filter move) folded into sheet_room_chance_buffs, effect_triggered and notes; original sheet values kept as chance_sheet_original.",
 			"2026-12-02 rev 3: source R (deck construction per Exit List, fallback order, failed draws, Any Draws, Rare Check, validation, Runback filter, Conservatory details) and the URLs of sources R and U.",
 			"2026-12-02 rev 4: the Aquarium is in all seven colour lists (sheet tags, in-game display; user decision); the copying room in U is the Guess Bedroom, an upgrade of the Guest Bedroom.",
-			"2026-12-02 rev 5: forced draws (\"Weighted Rooms\"): chances and conditions for Conservatory, Garage, Morning Room and Utility Closet from their wiki pages."
+			"2026-12-02 rev 5: forced draws (\"Weighted Rooms\"): chances and conditions for Conservatory, Garage, Morning Room and Utility Closet from their wiki pages.",
+			"2026-12-02 rev 6: source T (Dynamic Rarity post for 1.7.3, V Mode post): Chamber of Mirrors, Master Bedroom, Foundation and Utility Closet rules corrected; drafting blocks for Drafting Studio and Master Bedroom; Veteran Mode Week 2 rates from Day 2; manual rarity delay; rooms whose rarity cannot be changed."
 		],
 		"sources_urls": {
 			"R": "https://www.reddit.com/r/BluePrince/comments/1lu20ky/drafting_mechanics_drawing_from_the_room_decks/",
@@ -51,7 +53,7 @@
 			"s23": "sheet unlabelled 'Slots 2 & 3' (later weeks)",
 			"solarium_s23": "sheet 'Solarium Slots 2 & 3' (any era; depends on rank only)"
 		},
-		"day_brackets_unverified": "Fextralife maps these to Days 1-5 (w1), Days 6-24 (w2), Day 25+ (later). The sheet itself only says Week 1, Week 2 and unlabelled. Treat the boundaries as provisional (I).",
+		"day_brackets_unverified": "Fextralife maps these to Days 1-5 (w1), Days 6-24 (w2), Day 25+ (later). The sheet itself only says Week 1, Week 2 and unlabelled. Treat the boundaries as provisional (I). T (V Mode post) says Week 2 rates usually start at Days 6-24, which agrees.",
 		"rows": {
 			"1": {
 				"w1": [
@@ -485,7 +487,8 @@
 				"likely_explanation": "Unknown: newer patch, or error."
 			}
 		},
-		"solarium_notes": "W: Solarium changes the table for slots 2 and 3 only, by rank only (slot 1 unchanged, still day-dependent)."
+		"solarium_notes": "W: Solarium changes the table for slots 2 and 3 only, by rank only (slot 1 unchanged, still day-dependent).",
+		"veteran_mode": "T (V Mode post): with Veteran Mode, Week 2 rates apply from Day 2 onwards (Day 1 unconfirmed; the author suspects not)."
 	},
 	"library_rarity_override": {
 		"source": "W (Library page) and fandom (matches)",
@@ -1304,7 +1307,7 @@
 				"displayed": "Rare",
 				"usual": null,
 				"cannot_change": true,
-				"midday": "Enter Rank 4: Unusual if Veteran Mode, Room 46 or Days 7-20; Standard on Day 21"
+				"midday": "Enter Rank 4: Unusual if Room 46 reached or Veteran Mode (overrides the Day 21 check); otherwise Unusual on Days 7-20 and Standard on Day 21 or later (T, 1.7.3)"
 			},
 			"Billiard Room": {
 				"displayed": "Commonplace",
@@ -1314,7 +1317,8 @@
 					"rarity": "Unusual"
 				},
 				"start_of_day": "Day 7 and Foundation (Day 7 or later): 30% Unusual (alongside Master Bedroom)",
-				"midday": "Activate Veteran: Commonplace"
+				"midday": "Activate Veteran: Commonplace",
+				"usual_note": "T (1.7.3) gives a default Dynamic Rarity of Standard, settling the sheet's Commonplace against the wiki's Standard."
 			},
 			"Walk-In Closet": {
 				"displayed": "Standard",
@@ -1355,7 +1359,7 @@
 			"Chamber of Mirrors": {
 				"displayed": "Rare",
 				"usual": null,
-				"start_of_day": "Day 10 AND Room 46 both reached: 8% Standard (wiki Rarity table and Chamber of Mirrors page)"
+				"start_of_day": "Day 10 or later and Room 46 NOT reached: 8% Standard (T, 1.7.3; supersedes the wiki's 'Day 10 and Room 46')"
 			},
 			"The Pool": {
 				"displayed": "Standard",
@@ -1372,19 +1376,19 @@
 					"n": 2,
 					"rarity": "Rare"
 				},
-				"start_of_day": "4-7 Drafting Studio drafts: Rare"
+				"start_of_day": "Drafted 4-7 times in total: Rare. Drafted 8 or more times: stays Unusual, but 30% chance it is blocked from drafting for the day (T, 1.7.3)"
 			},
 			"Utility Closet": {
 				"displayed": "Standard",
 				"usual": null,
-				"start_of_day": "Day 2, not Room 46, not West Gate: Commonplace",
+				"start_of_day": "Day 2 or later, Room 46 not reached and West Gate not unlocked: Commonplace (T, 1.7.3)",
 				"midday": "Activate Veteran: Commonplace"
 			},
 			"Boiler Room": {
 				"displayed": "Unusual",
 				"usual": null,
 				"start_of_day": "Day 17 or Room 46: 60% Standard (exclusive with Workshop)",
-				"midday": "Activate Veteran: Standard. Pick up Gear Wrench: Standard"
+				"midday": "Activate Veteran: Standard. Pick up Gear Wrench (via the 'You Found an Item' animation): Standard (T)"
 			},
 			"Pump Room": {
 				"displayed": "Unusual",
@@ -1403,7 +1407,7 @@
 				"displayed": "Unusual",
 				"usual": null,
 				"start_of_day": "Day 17 or Room 46: 40% Standard (exclusive with Boiler Room)",
-				"midday": "Activate Veteran: Standard. Pick up Battery Pack or Gear Wrench: Standard"
+				"midday": "Activate Veteran: Standard. Pick up Battery Pack or Gear Wrench (via the 'You Found an Item' animation, not via Trading Post or Coat Check): Standard (always Standard since 1.7.3) (T)"
 			},
 			"Laboratory": {
 				"displayed": "Standard",
@@ -1481,7 +1485,7 @@
 					"n": 7,
 					"rarity": "Rare"
 				},
-				"start_of_day": "Not Day 10 and not Foundation and not Room 46: Rare. Day 7 and Foundation (Day 7 or later): 30% Standard (alongside Billiard Room)"
+				"start_of_day": "Foundation never drafted and (Day 1-9 or Room 46 not reached): Rare. Foundation drafted, Day 7 or later: 30% Standard, with Billiard Room Unusual in the same event (T, 1.7.3)"
 			},
 			"West Wing Hall": {
 				"displayed": "Standard",
@@ -1602,7 +1606,22 @@
 			"start_of_day": "Evaluation time not defined on the page (presumably once at the start of each day).",
 			"activate_veteran": "When fast early drafts activate Veteran Mode on Day 1.",
 			"conservatory_gear_wrench": "A room whose rarity was set by Conservatory or Gear Wrench has Dynamic Rarity permanently ignored.",
-			"visibility": "Directory shows Displayed rarity only; Dynamic Rarity is not shown in security-door pips. No in-game display of current dynamic rarity or of day-start rolls is documented."
+			"visibility": "Directory shows Displayed rarity only; Dynamic Rarity is not shown in security-door pips. No in-game display of current dynamic rarity or of day-start rolls is documented.",
+			"precedence": "Manual rarity (Conservatory, Gear Wrench) over Dynamic Rarity over Base (displayed) rarity (T).",
+			"manual_rarity_delay": "Manual rarity takes effect about 20 seconds after the day loads; drafts started before then use base and dynamic rarity. The opening animation takes about 13 seconds, leaving about 7 seconds, enough to draft one Entrance Hall exit (T).",
+			"decks_built_per_draft": "Floorplans are split into decks by rarity and gem cost once at the start of a draft, so rarity changes during a draft apply from the next exit (T, agrees with R).",
+			"veteran_activation_reset": "Activating Veteran Mode on Day 1 removes the Dynamic Rarity of Billiard Room, Ballroom, Library, Laboratory, Coat Check, Freezer, Dining Room, Archives, Gymnasium and Darkroom (back to base rarity, even where a default Dynamic Rarity normally applies); sets Boiler Room, Pump Room and Workshop to Standard, Utility Closet and Commissary to Commonplace (T)."
+		},
+		"drafting_blocks": {
+			"source": "T (1.7.3)",
+			"note": "A blocked room cannot be drafted that day; this is separate from rarity.",
+			"Drafting Studio": [
+				"Days 1-2: 95% blocked, unless Veteran Mode or Room 46 reached (activating Veteran Mode on Day 1 does not remove it)",
+				"Drafted 8 or more times in total: 30% blocked for the day"
+			],
+			"Master Bedroom": [
+				"Days 1-2: 95% blocked, unless Veteran Mode or Room 46 reached (including Veteran Mode activated on Day 1)"
+			]
 		}
 	},
 	"rooms_1_45": {
@@ -5451,7 +5470,9 @@
 			"options_available": "not stated; assumed any of four (I)",
 			"cost": "not stated",
 			"morning_room": "cannot have its rarity changed (R)",
-			"late_game_list": "once the reduced pool has fewer than 3 rooms the Conservatory offers from the full changeable list, which has three broken entries per day showing the last-viewed plan's rarity (R)"
+			"late_game_list": "once the reduced pool has fewer than 3 rooms the Conservatory offers from the full changeable list, which has three broken entries per day showing the last-viewed plan's rarity (R)",
+			"viewing_commits": "Opening a plan commits to a change: leaving without touching anything sets manual rarity to the rarity shown (the base rarity the first time) (T).",
+			"reset_detail": "Reset is offered only when manual rarity differs from base rarity; it sets manual rarity equal to base rarity and does not remove it, so Dynamic Rarity never returns (T)."
 		},
 		"gear_wrench": {
 			"rooms": "Mechanical rooms only",
@@ -5468,7 +5489,24 @@
 			"Unusual": 2.0,
 			"Rare": 2.0
 		},
-		"illustration_assumptions": "initial pool by usual rarity; free decks 14/11/9/5, gem decks 10/8/12/4; no duplicates; no fallback"
+		"illustration_assumptions": "initial pool by usual rarity; free decks 14/11/9/5, gem decks 10/8/12/4; no duplicates; no fallback",
+		"cannot_change": {
+			"source": "T",
+			"rooms": [
+				"The Foundation",
+				"Gallery",
+				"Garage",
+				"Locker Room",
+				"Sauna",
+				"Veranda",
+				"Morning Room",
+				"Bookshop",
+				"Armory",
+				"Classroom",
+				"Conservatory"
+			],
+			"also": "the three preplaced rooms, the outer rooms, and the two rooms drafted with keys"
+		}
 	},
 	"any_draw": {
 		"source": "R",
