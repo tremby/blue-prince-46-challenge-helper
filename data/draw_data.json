@@ -34,11 +34,13 @@
 			"2026-12-02 rev 4: the Aquarium is in all seven colour lists (sheet tags, in-game display; user decision); the copying room in U is the Guess Bedroom, an upgrade of the Guest Bedroom.",
 			"2026-12-02 rev 5: forced draws (\"Weighted Rooms\"): chances and conditions for Conservatory, Garage, Morning Room and Utility Closet from their wiki pages.",
 			"2026-12-02 rev 6: source T (Dynamic Rarity post for 1.7.3, V Mode post): Chamber of Mirrors, Master Bedroom, Foundation and Utility Closet rules corrected; drafting blocks for Drafting Studio and Master Bedroom; Veteran Mode Week 2 rates from Day 2; manual rarity delay; rooms whose rarity cannot be changed.",
-			"2026-12-02 rev 7: exit_lists (X), chamber_of_mirrors (M), and the Library, duct-draw, special-draw order and Morning Room details (L)."
+			"2026-12-02 rev 7: exit_lists (X), chamber_of_mirrors (M), and the Library, duct-draw, special-draw order and Morning Room details (L).",
+			"2026-12-03 rev 8: drafting blocks for the Study and the Library on early days (T, V Mode post); Room 46 lifting them is an inference (I)."
 		],
 		"sources_urls": {
 			"R": "https://www.reddit.com/r/BluePrince/comments/1lu20ky/drafting_mechanics_drawing_from_the_room_decks/",
-			"U": "https://www.reddit.com/r/BluePrince/comments/1m4eer1/drafting_mechanics_conditional_filters_making/"
+			"U": "https://www.reddit.com/r/BluePrince/comments/1m4eer1/drafting_mechanics_conditional_filters_making/",
+			"T (V Mode)": "https://www.reddit.com/r/BluePrince/comments/1l0912d/v_mode_what_it_is_and_what_day_1_trophy_hunters/"
 		}
 	},
 	"rarity_order": [
@@ -1725,7 +1727,7 @@
 			"veteran_activation_reset": "Activating Veteran Mode on Day 1 removes the Dynamic Rarity of Billiard Room, Ballroom, Library, Laboratory, Coat Check, Freezer, Dining Room, Archives, Gymnasium and Darkroom (back to base rarity, even where a default Dynamic Rarity normally applies); sets Boiler Room, Pump Room and Workshop to Standard, Utility Closet and Commissary to Commonplace (T)."
 		},
 		"drafting_blocks": {
-			"source": "T (1.7.3)",
+			"source": "T (1.7.3; the Study and the Library from the V Mode post, whose list the author says isn't fully updated for 1.6 and later)",
 			"note": "A blocked room cannot be drafted that day; this is separate from rarity.",
 			"Drafting Studio": [
 				"Days 1-2: 95% blocked, unless Veteran Mode or Room 46 reached (activating Veteran Mode on Day 1 does not remove it)",
@@ -1733,6 +1735,12 @@
 			],
 			"Master Bedroom": [
 				"Days 1-2: 95% blocked, unless Veteran Mode or Room 46 reached (including Veteran Mode activated on Day 1)"
+			],
+			"Study": [
+				"Days 1-2: blocked (not in the pool until Day 3), unless Veteran Mode or Room 46 reached (including Veteran Mode activated on Day 1, from that moment); Room 46 is an inference (I) from the Master Bedroom rule"
+			],
+			"Library": [
+				"Days 1-4: 80% blocked (in the pool with a 20% chance each day until Day 5), unless Veteran Mode or Room 46 reached (including Veteran Mode activated on Day 1, from that moment); Room 46 is an inference (I) from the Master Bedroom rule"
 			]
 		}
 	},
