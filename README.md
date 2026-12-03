@@ -87,7 +87,10 @@ Rules checked at placement time, with reasons given if a placement is refused:
 - `rm8` can only be placed with key 8, picked up on first walking into `gal` (placing `gal`
   isn't enough), and its other connection must be to the right of the way you walked in;
 - `lok`, `pmp`, and `sau` can only be placed once `pol` is in the grid;
-- `boi`'s connection immediately counter-clockwise of its gap can't be the one placed from;
+- `boi`'s connection immediately counter-clockwise of its gap can't be the one placed from, and in
+  columns A and E it can't be placed from the column inside (B or D);
+- in B1, D1, B9, and D9 (beside `ent` and `ant`), `uti` can only be placed from the side; in B1
+  and D1, `pmp` only from above; in B9 and D9, `sau` only from below;
 - `mir` is a dead end until it's accessed via dangling connections pointing at its opposite side
   and at one other side, from reachable cells; from then on it acts as an X, including its fourth
   side being something to place from.
@@ -264,7 +267,7 @@ That's complete, because placing a cell never makes another unplaceable: every r
 easier to satisfy as the grid fills up.
 
 Only pieces with a hard rule of their own keep their identity during the search
-(`rm8`, `gal`, `gar`, `pol`, `lok`, `pmp`, `sau`, `mir`, and `boi`).
+(`rm8`, `gal`, `gar`, `pol`, `lok`, `pmp`, `sau`, `mir`, `boi`, and `uti`).
 Every other piece is interchangeable with others of its type as far as hard rules go, so the
 search places a placeholder ("some D") and the planner decides identities afterwards (see
 "Planning").
@@ -288,8 +291,8 @@ Pruning, roughly in order of importance:
 - **Order rules already hopeless,** e.g. `rm8` whose only valid source side leads to a region
   with no entry and nothing left open, or `gal` only reachable through `rm8` (since key 8 is
   needed first).
-  Once the entries are joined (and so the grid is a tree), `rm8` and `boi` must also suit the
-  side they join through.
+  Once the entries are joined (and so the grid is a tree), pieces with a rule on the side they're
+  placed from (`rm8`, `boi`, `pmp`, `sau`, `uti`) must also suit the side they join through.
 - **Chessboard balance.**
   Colour the grid like a chessboard: every complete connection joins a black cell and a white one,
   so the connection ends on black cells, less those on white ones, equal the stubs on black cells

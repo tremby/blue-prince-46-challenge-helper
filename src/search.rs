@@ -170,7 +170,7 @@ fn tables() -> &'static Tables {
 					.filter(|p| p.ctype() == t && pieces::position_ok(**p, pos))
 					.flat_map(|&p| {
 						t.orientations(allowed)
-							.filter(move |&o| rules::orientation_ok(p, o))
+							.filter(move |&o| rules::orientation_ok(p, pos, o))
 							.map(move |o| (p, o))
 					})
 					.collect()
@@ -576,18 +576,19 @@ impl Search<'_> {
 		self.grid.dirs(nb).contains(side.opposite()) && self.live_avoiding(links, nb, pos)
 	}
 
-	/// Order rules already certain to fail, whatever is placed later: rm8 or
-	/// boi with no side left it could be placed from, or gal (pol) with no
+	/// Order rules already certain to fail, whatever is placed later: a
+	/// piece with a source-side rule (rm8, boi, pmp, sau, uti) with no side
+	/// left it could be placed from, or gal (pol) with no
 	/// way left to be reached except through rm8 (lok, pmp, sau). For gal,
 	/// that follows from rm8 needing key 8, from walking into gal: paths
 	/// once walked stay open, so the way in can't have been through rm8.
 	fn order_hopeless(&self, links: Links) -> bool {
-		for p in [RM8, pieces::BOI] {
+		for p in rules::SOURCE_SIDE_PIECES {
 			if let Some(pos) = self.grid.find(p) {
 				let dirs = self.grid.dirs(pos);
 				let any = dirs
 					.iter()
-					.filter(|&d| rules::source_side_ok(p, dirs, d))
+					.filter(|&d| rules::source_side_ok(p, pos, dirs, d))
 					.any(|d| self.side_can_be_source(links, pos, d));
 				if !any {
 					return true;
@@ -613,18 +614,18 @@ impl Search<'_> {
 
 	/// Order rules judged as soon as `p` is placed at `pos`, when the entries
 	/// were already joined into the graph `tree` and no loop can ever form.
-	/// Then the finished grid is a tree and paths never change, so rm8 and
-	/// boi must suit the one side they join through, gal must not be
+	/// Then the finished grid is a tree and paths never change, so pieces
+	/// with a source-side rule must suit the one side they join through, gal must not be
 	/// reachable only through rm8, nor pol only through lok, pmp, or sau.
 	fn tree_order_ok(&self, links: Links, pos: Pos, dirs: Dirs, p: PieceId, tree: u64) -> bool {
-		if p == RM8 || p == pieces::BOI {
+		if rules::SOURCE_SIDE_PIECES.contains(&p) {
 			let mut sides = dirs.iter().filter(|&d| {
 				pos.neighbor(d).is_some_and(|nb| {
 					tree & nb.bit() != 0 && self.grid.dirs(nb).contains(d.opposite())
 				})
 			});
 			if let (Some(side), None) = (sides.next(), sides.next())
-				&& !rules::source_side_ok(p, dirs, side)
+				&& !rules::source_side_ok(p, pos, dirs, side)
 			{
 				return false;
 			}

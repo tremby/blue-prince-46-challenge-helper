@@ -184,7 +184,7 @@ roster! {
 	STO = "sto", "storeroom", D, Free;
 	WCL = "wcl", "wine-cellar", D, Free;
 	VAU = "vau", "vault", D, Free, cost: 3;
-	UTI = "uti", "utility-closet", D, Free;
+	UTI = "uti", "utility-closet", D, Constrained;
 	CCK = "cck", "coat-check", D, Free;
 	MRM = "mrm", "mail-room", D, Free;
 }

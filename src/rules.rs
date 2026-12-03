@@ -34,29 +34,50 @@ pub fn prerequisites(p: PieceId) -> &'static [PieceId] {
 /// exactly where these are; every other pool piece is interchangeable with
 /// the others of its type as far as hard rules go, and is assigned
 /// afterwards to suit the soft preferences.
-pub const HARD_RULE_PIECES: [PieceId; 9] = [BOI, GAL, GAR, LOK, MIR, PMP, POL, RM8, SAU];
+pub const HARD_RULE_PIECES: [PieceId; 10] = [BOI, GAL, GAR, LOK, MIR, PMP, POL, RM8, SAU, UTI];
 
-/// Orientation rules which don't depend on placement order.
-pub fn orientation_ok(p: PieceId, dirs: Dirs) -> bool {
-	match p {
+/// Pieces with a rule on the side they're placed from (see
+/// [`source_side_ok`]).
+pub const SOURCE_SIDE_PIECES: [PieceId; 5] = [BOI, PMP, RM8, SAU, UTI];
+
+/// Orientation rules which don't depend on placement order: the piece's own
+/// rule, and at least one side it could be placed from.
+pub fn orientation_ok(p: PieceId, pos: Pos, dirs: Dirs) -> bool {
+	let own = match p {
 		GAR => dirs == Dirs::of(&[Dir::E]) || dirs == Dirs::of(&[Dir::S]),
 		_ => true,
-	}
+	};
+	own && dirs.iter().any(|back| source_side_ok(p, pos, dirs, back))
+}
+
+/// Is `pos` one of the cells beside `ent` or `ant` (B1, D1, B9, D9)?
+fn beside_end(pos: Pos) -> bool {
+	matches!(pos.col(), 1 | 3) && matches!(pos.row(), 1 | 9)
 }
 
 /// Placement-time orientation rules, judged relative to the side `back` of
-/// the new piece which connects back to the cell it's placed from.
-pub fn source_side_ok(p: PieceId, dirs: Dirs, back: Dir) -> bool {
+/// the new piece at `pos` which connects back to the cell it's placed from.
+pub fn source_side_ok(p: PieceId, pos: Pos, dirs: Dirs, back: Dir) -> bool {
 	match p {
 		// Walking in from the source and turning right, the other connection
 		// is ahead.
 		RM8 => dirs == Dirs::of(&[back, back.opposite().cw()]),
 		// The connection immediately counter-clockwise of the gap may not be
-		// the one connecting back.
+		// the one connecting back. In columns A and E, it also can't be
+		// placed from the column inside.
 		BOI => match Dirs::ALL.minus(dirs).single() {
-			Some(gap) => back != gap.ccw(),
+			Some(gap) => {
+				back != gap.ccw()
+					&& !(pos.col() == 0 && back == Dir::E)
+					&& !(pos.col() == 4 && back == Dir::W)
+			}
 			None => false,
 		},
+		// Beside ent or ant, uti is only placed from the side, pmp in row 1
+		// only from above, and sau in row 9 only from below.
+		UTI => !beside_end(pos) || matches!(back, Dir::E | Dir::W),
+		PMP => !(beside_end(pos) && pos.row() == 1) || back == Dir::N,
+		SAU => !(beside_end(pos) && pos.row() == 9) || back == Dir::S,
 		_ => true,
 	}
 }
@@ -65,7 +86,7 @@ pub fn source_side_ok(p: PieceId, dirs: Dirs, back: Dir) -> bool {
 pub fn static_ok(occ: Occupant, pos: Pos, dirs: Dirs) -> bool {
 	match occ {
 		Occupant::Any(_) => true,
-		Occupant::Piece(p) => pieces::position_ok(p, pos) && orientation_ok(p, dirs),
+		Occupant::Piece(p) => pieces::position_ok(p, pos) && orientation_ok(p, pos, dirs),
 	}
 }
 
@@ -233,16 +254,32 @@ pub enum Problem {
 	OffGrid(Dirs),
 	WrongType(PieceId, Dirs),
 	Position(PieceId, Pos),
-	Orientation(PieceId, Dirs),
+	Orientation(PieceId, Pos, Dirs),
 	Prerequisites(PieceId, Vec<PieceId>),
 	NoSource,
-	NotAdjacent { source: Pos, pos: Pos },
+	NotAdjacent {
+		source: Pos,
+		pos: Pos,
+	},
 	SourceUnreachable(Pos),
 	MirInactive(Pos),
-	NoConnection { source: Pos, pos: Pos },
-	MustConnectBack { source: Pos, back: Dir },
-	Rm8Turn { source: Pos, right: Dir },
-	BoiSide { source: Pos, back: Dir },
+	NoConnection {
+		source: Pos,
+		pos: Pos,
+	},
+	MustConnectBack {
+		source: Pos,
+		back: Dir,
+	},
+	Rm8Turn {
+		source: Pos,
+		right: Dir,
+	},
+	SourceSide {
+		piece: PieceId,
+		source: Pos,
+		back: Dir,
+	},
 }
 
 impl fmt::Display for Problem {
@@ -255,7 +292,7 @@ impl fmt::Display for Problem {
 				write!(f, "{p} is a {} cell, not {t}", p.ctype())
 			}
 			Problem::Position(p, pos) => write!(f, "{p} is not allowed at {pos}"),
-			Problem::Orientation(p, d) => write!(f, "{p} may not be oriented {d}"),
+			Problem::Orientation(p, pos, d) => write!(f, "{p} may not be oriented {d} at {pos}"),
 			Problem::Prerequisites(p, missing) => {
 				let names: Vec<_> = missing.iter().map(|m| m.short()).collect();
 				write!(
@@ -288,9 +325,13 @@ impl fmt::Display for Problem {
 				"rm8 placed from {source} must have its other connection to the right ({})",
 				right.letter()
 			),
-			Problem::BoiSide { source, back } => write!(
+			Problem::SourceSide {
+				piece,
+				source,
+				back,
+			} => write!(
 				f,
-				"boi may not be placed from {source} in this orientation (its {} connection can't be the one used)",
+				"{piece} may not be placed from {source} in this orientation (its {} connection can't be the one used)",
 				back.letter()
 			),
 		}
@@ -322,8 +363,8 @@ fn check_placement(
 		if !pieces::position_ok(p, pos) {
 			sink(Problem::Position(p, pos))?;
 		}
-		if !orientation_ok(p, dirs) {
-			sink(Problem::Orientation(p, dirs))?;
+		if !orientation_ok(p, pos, dirs) {
+			sink(Problem::Orientation(p, pos, dirs))?;
 		}
 		let missing: Vec<_> = prerequisites(p)
 			.iter()
@@ -353,7 +394,7 @@ fn check_placement(
 	if !dirs.contains(back) {
 		sink(Problem::MustConnectBack { source, back })?;
 	} else if let Occupant::Piece(p) = occ
-		&& !source_side_ok(p, dirs, back)
+		&& !source_side_ok(p, pos, dirs, back)
 	{
 		if p == RM8 {
 			sink(Problem::Rm8Turn {
@@ -361,7 +402,11 @@ fn check_placement(
 				right: back.opposite().cw(),
 			})?;
 		} else {
-			sink(Problem::BoiSide { source, back })?;
+			sink(Problem::SourceSide {
+				piece: p,
+				source,
+				back,
+			})?;
 		}
 	}
 	ControlFlow::Continue(())
@@ -994,14 +1039,16 @@ pub fn type_slack(grid: &Grid) -> [TypeSlack; 5] {
 	out
 }
 
-/// Empty cells where `p` could still go, by its type and position rule
-/// alone.
+/// Empty cells where `p` could still go, by its type, position, and
+/// orientation rules alone.
 pub fn room_for(grid: &Grid, p: PieceId) -> Vec<Pos> {
 	Pos::all()
 		.filter(|&pos| {
 			!grid.is_filled(pos)
 				&& pieces::position_ok(p, pos)
-				&& legal_types_at(pos) & p.ctype().bit() != 0
+				&& p.ctype()
+					.orientations(pos.allowed_dirs())
+					.any(|o| orientation_ok(p, pos, o))
 		})
 		.collect()
 }
@@ -1022,19 +1069,55 @@ mod tests {
 	#[test]
 	fn rm8_turns_right() {
 		// Entering from the east (heading west), right is north.
-		assert!(source_side_ok(RM8, d("NE"), Dir::E));
+		assert!(source_side_ok(RM8, c("C8"), d("NE"), Dir::E));
 		// Entering from the north (heading south), right is west, not east.
-		assert!(!source_side_ok(RM8, d("NE"), Dir::N));
+		assert!(!source_side_ok(RM8, c("C8"), d("NE"), Dir::N));
 	}
 
 	#[test]
 	fn boi_forbidden_side() {
-		assert!(source_side_ok(BOI, d("WSE"), Dir::S));
-		assert!(source_side_ok(BOI, d("WSE"), Dir::E));
-		assert!(!source_side_ok(BOI, d("WSE"), Dir::W));
-		assert!(!source_side_ok(BOI, d("SEN"), Dir::S));
-		assert!(!source_side_ok(BOI, d("ENW"), Dir::E));
-		assert!(!source_side_ok(BOI, d("NWS"), Dir::N));
+		assert!(source_side_ok(BOI, c("C5"), d("WSE"), Dir::S));
+		assert!(source_side_ok(BOI, c("C5"), d("WSE"), Dir::E));
+		assert!(!source_side_ok(BOI, c("C5"), d("WSE"), Dir::W));
+		assert!(!source_side_ok(BOI, c("C5"), d("SEN"), Dir::S));
+		assert!(!source_side_ok(BOI, c("C5"), d("ENW"), Dir::E));
+		assert!(!source_side_ok(BOI, c("C5"), d("NWS"), Dir::N));
+	}
+
+	#[test]
+	fn boi_not_from_inside_column() {
+		// In column A the gap faces west, so the sealed side is south.
+		assert!(source_side_ok(BOI, c("A5"), d("NES"), Dir::N));
+		assert!(!source_side_ok(BOI, c("A5"), d("NES"), Dir::S));
+		assert!(!source_side_ok(BOI, c("A5"), d("NES"), Dir::E));
+		// In column E the gap faces east, so the sealed side is north.
+		assert!(source_side_ok(BOI, c("E5"), d("NSW"), Dir::S));
+		assert!(!source_side_ok(BOI, c("E5"), d("NSW"), Dir::N));
+		assert!(!source_side_ok(BOI, c("E5"), d("NSW"), Dir::W));
+		// Elsewhere, placing from the side opposite the gap is fine.
+		assert!(source_side_ok(BOI, c("B5"), d("NES"), Dir::E));
+	}
+
+	#[test]
+	fn beside_ent_and_ant() {
+		for cell in ["B1", "D1", "B9", "D9"] {
+			assert!(source_side_ok(UTI, c(cell), d("E"), Dir::E));
+			assert!(source_side_ok(UTI, c(cell), d("W"), Dir::W));
+		}
+		assert!(!orientation_ok(UTI, c("B1"), d("N")));
+		assert!(!orientation_ok(UTI, c("D9"), d("S")));
+		assert!(orientation_ok(UTI, c("A1"), d("N")));
+		assert!(orientation_ok(UTI, c("C5"), d("S")));
+
+		assert!(source_side_ok(PMP, c("B1"), d("NE"), Dir::N));
+		assert!(!source_side_ok(PMP, c("B1"), d("NE"), Dir::E));
+		assert!(!source_side_ok(PMP, c("D1"), d("NW"), Dir::W));
+		assert!(source_side_ok(PMP, c("B9"), d("SE"), Dir::E));
+
+		assert!(orientation_ok(SAU, c("B9"), d("S")));
+		assert!(!orientation_ok(SAU, c("D9"), d("E")));
+		assert!(orientation_ok(SAU, c("B1"), d("E")));
+		assert!(orientation_ok(SAU, c("B1"), d("N")));
 	}
 
 	#[test]

@@ -7,7 +7,7 @@
 
 use crate::geom::{ALL, CellType, Dir, Dirs, Pos, iter_bits};
 use crate::pieces::{
-	BAL, BOI, FRZ, GAL, GAR, LAB, LOK, MIR, OBS, PMP, POL, PieceId, RM8, ROT, Role, SAU,
+	BAL, BOI, FRZ, GAL, GAR, LAB, LOK, MIR, OBS, PMP, POL, PieceId, RM8, ROT, Role, SAU, UTI,
 };
 use crate::rules::{self, Budget};
 use crate::state::State;
@@ -267,7 +267,7 @@ pub fn run_all(state: &State) -> Vec<(&'static str, Status, String)> {
 		("progress", check_progress(state)),
 		("budget", check_budget(state)),
 	];
-	for p in [RM8, GAL, GAR, POL, LOK, PMP, SAU, BOI] {
+	for p in [RM8, GAL, GAR, POL, LOK, PMP, SAU, BOI, UTI] {
 		out.push((p.short(), check_piece(state, p)));
 	}
 	out.push(("mir", check_mir(state)));

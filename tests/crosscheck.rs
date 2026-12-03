@@ -3,7 +3,7 @@
 
 use pipes::geom::{CellType, Dirs, Pos};
 use pipes::grid::{Cell, Grid, Occupant};
-use pipes::pieces::PieceId;
+use pipes::pieces::{BOI, PMP, PieceId, SAU, UTI};
 use pipes::rules::{self, Elevator, Player, Routes};
 use pipes::search::{self, Limits, Outcome};
 use pipes::state::State;
@@ -111,6 +111,44 @@ fn load_cases() -> Vec<Case> {
 	serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
+/// Pieces whose rules on the side they're placed from were added after the
+/// Python version (boi's only in part).
+const NEW_SIDE_RULES: [PieceId; 4] = [BOI, PMP, SAU, UTI];
+
+/// Would placing `piece` at `pos` from `source` break one of the newer
+/// rules?
+fn breaks_new_rules(piece: &str, pos: &str, dirs: &str, source: &str) -> bool {
+	let Ok(p) = PieceId::resolve(piece) else {
+		return false;
+	};
+	let Some(back) = c(pos).direction_to(c(source)) else {
+		return false;
+	};
+	NEW_SIDE_RULES.contains(&p) && !rules::source_side_ok(p, c(pos), d(dirs), back)
+}
+
+/// Could one of the newer rules bear on `piece` at `pos`? (boi in columns
+/// A and E; pmp, sau, and uti in B1, D1, B9, and D9.)
+fn near_new_rules(piece: &str, pos: &str) -> bool {
+	let pos = c(pos);
+	let beside_end = matches!(pos.col(), 1 | 3) && matches!(pos.row(), 1 | 9);
+	match PieceId::resolve(piece) {
+		Ok(BOI) => matches!(pos.col(), 0 | 4),
+		Ok(PMP | SAU | UTI) => beside_end,
+		_ => false,
+	}
+}
+
+/// Cases recorded with a placement the newer rules forbid, which can't be
+/// replayed.
+fn replayable(case: &Case) -> bool {
+	!case.placed.iter().any(|p| {
+		p.from
+			.as_deref()
+			.is_some_and(|f| breaks_new_rules(&p.piece, &p.pos, &p.dirs, f))
+	})
+}
+
 fn state_of(case: &Case) -> State {
 	let mut s = State::new();
 	let placements: Vec<_> = case
@@ -148,7 +186,12 @@ fn state_of(case: &Case) -> State {
 fn rules_agree() {
 	let cases = load_cases();
 	let mut queries = 0;
+	let mut skipped = [0; 3];
 	for (i, case) in cases.iter().enumerate() {
+		if !replayable(case) {
+			skipped[0] += 1;
+			continue;
+		}
 		let s = state_of(case);
 		let ctx = format!("case {i}: {:?}", s.grid);
 		let r = s.reach();
@@ -176,6 +219,10 @@ fn rules_agree() {
 		assert_eq!(slack, case.type_slack, "type slack, {ctx}");
 
 		for q in &case.queries {
+			if breaks_new_rules(&q.piece, &q.pos, &q.dirs, &q.source) {
+				skipped[1] += 1;
+				continue;
+			}
 			let legal = rules::placement_ok(
 				&s.grid,
 				&r,
@@ -221,6 +268,16 @@ fn rules_agree() {
 		}
 
 		for o in &case.orders {
+			if case
+				.placed
+				.iter()
+				.map(|p| (&p.piece, &p.pos))
+				.chain(o.extra.iter().map(|x| (&x.piece, &x.pos)))
+				.any(|(piece, pos)| near_new_rules(piece, pos))
+			{
+				skipped[2] += 1;
+				continue;
+			}
 			let mut layout = s.grid.clone();
 			for x in &o.extra {
 				layout.set(c(&x.pos), Cell::new(d(&x.dirs), occ(&x.piece)));
@@ -246,7 +303,13 @@ fn rules_agree() {
 			}
 		}
 	}
-	eprintln!("{} cases, {queries} placement queries", cases.len());
+	eprintln!(
+		"{} cases, {queries} placement queries; skipped for newer rules: {} cases, {} queries, {} orders",
+		cases.len(),
+		skipped[0],
+		skipped[1],
+		skipped[2]
+	);
 }
 
 /// Check a solution's layout and plan: legal, and replayable through the
@@ -276,6 +339,9 @@ fn verify_agrees() {
 	let mut only_rust = 0;
 	for (i, case) in cases.iter().enumerate() {
 		let Some(rec) = &case.verify else { continue };
+		if !replayable(case) {
+			continue;
+		}
 		let s = state_of(case);
 		// Python not having decided is no reason Rust can't, but such grids
 		// can be hard, so they get less time.
