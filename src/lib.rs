@@ -2,6 +2,7 @@
 
 pub mod checks;
 pub mod draft;
+pub mod exits;
 pub mod geom;
 pub mod grid;
 pub mod pieces;

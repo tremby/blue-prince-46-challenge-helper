@@ -1,9 +1,12 @@
 //! Checks that the piece registry agrees with the draw data in
 //! `data/draw_data.json`, and that the data is internally sane.
 
-use pipes::geom::CellType;
+use pipes::exits::Exit;
+use pipes::geom::{CellType, Dir, Pos};
 use pipes::pieces::{self, POOL_TOTALS, PieceId};
+use pipes::rules;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 const DATA: &str = include_str!("../data/draw_data.json");
 
@@ -177,6 +180,133 @@ fn patch_1_7_colour_chances() {
 		}
 		if label.starts_with("Shops (King)") {
 			assert_eq!(row["chance"], 0.3);
+		}
+	}
+}
+
+/// The data's name for a pool piece.
+fn room_name(data: &Value, p: PieceId) -> String {
+	let no = ROOMS.iter().find(|r| r.0 == p).unwrap().1;
+	room(data, no)[col(data, "name")]
+		.as_str()
+		.unwrap()
+		.to_string()
+}
+
+fn sheet_names(data: &Value) -> BTreeSet<String> {
+	data["rooms_all_from_sheet"]["rows"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|r| r["name"].as_str().unwrap().to_string())
+		.collect()
+}
+
+fn strings(v: &Value) -> BTreeSet<String> {
+	v.as_array()
+		.unwrap()
+		.iter()
+		.map(|s| s.as_str().unwrap().to_string())
+		.collect()
+}
+
+fn allowed_exits(data: &Value, name: &str) -> BTreeSet<String> {
+	strings(&data["exit_lists"]["allowed_exits"][name])
+}
+
+#[test]
+fn exit_list_names_are_rooms() {
+	let d = data();
+	let names = sheet_names(&d);
+	let lists = d["exit_lists"]["allowed_exits"].as_object().unwrap();
+	for name in lists.keys() {
+		assert!(names.contains(name), "{name}");
+	}
+	let mir = &d["chamber_of_mirrors"];
+	let mut mentioned = strings(&mir["mirror_rooms"]);
+	mentioned.extend(strings(&mir["mirror_copy_lists"]["identical"]));
+	mentioned.extend(strings(&mir["mirror_copy_lists"]["never_added"]));
+	for key in ["missing_exits", "changed"] {
+		mentioned.extend(
+			mir["mirror_copy_lists"][key]
+				.as_object()
+				.unwrap()
+				.keys()
+				.cloned(),
+		);
+	}
+	let dup = &mir["permanent_duplicates"];
+	mentioned.extend(strings(&dup["near_entrance_options"]));
+	mentioned.extend(strings(&dup["far_options"]));
+	mentioned.extend(dup["missing_exits"].as_object().unwrap().keys().cloned());
+	for name in &mentioned {
+		assert!(lists.contains_key(name), "{name} has no exit list");
+	}
+}
+
+/// The rank rule on the Garage's lists (`exit_lists.dynamic`).
+fn dynamic_ok(name: &str, pos: Pos) -> bool {
+	name != "Garage" || (4..=8).contains(&pos.row())
+}
+
+/// Each of the 42 (except rm8, never drafted normally) can be drafted at
+/// every exit its hard rules allow, and nowhere they forbid.
+#[test]
+fn exit_lists_match_hard_rules() {
+	let d = data();
+	for &(p, _) in &ROOMS {
+		if p == pieces::RM8 {
+			continue;
+		}
+		let name = room_name(&d, p);
+		let lists = allowed_exits(&d, &name);
+		assert!(!lists.is_empty(), "{name}");
+		for pos in Pos::all() {
+			for back in Dir::ALL {
+				let Some(exit) = Exit::of(pos, back) else {
+					continue;
+				};
+				let by_rules = pieces::position_ok(p, pos)
+					&& p.ctype().orientations(pos.allowed_dirs()).any(|o| {
+						o.contains(back)
+							&& rules::orientation_ok(p, pos, o)
+							&& rules::source_side_ok(p, pos, o, back)
+					});
+				let by_data = lists.contains(exit.name()) && dynamic_ok(&name, pos);
+				assert_eq!(
+					by_rules,
+					by_data,
+					"{p} ({name}) into {pos} from {} ({exit})",
+					back.letter()
+				);
+			}
+		}
+	}
+}
+
+/// The Chamber of Mirrors post's tables agree with the placement post on
+/// where the originals can go.
+#[test]
+fn mirror_tables_match_exit_lists() {
+	let d = data();
+	let copies = &d["chamber_of_mirrors"]["mirror_copy_lists"];
+	for (name, exits) in copies["changed"].as_object().unwrap() {
+		let original: BTreeSet<String> = exits
+			.as_object()
+			.unwrap()
+			.iter()
+			.filter(|(_, v)| !v["original"].is_null())
+			.map(|(e, _)| e.clone())
+			.collect();
+		assert_eq!(original, allowed_exits(&d, name), "{name}");
+	}
+	let dup = &d["chamber_of_mirrors"]["permanent_duplicates"];
+	for table in [&copies["missing_exits"], &dup["missing_exits"]] {
+		for (name, missing) in table.as_object().unwrap() {
+			let lists = allowed_exits(&d, name);
+			for e in strings(missing) {
+				assert!(lists.contains(&e), "{name} can't lose {e}");
+			}
 		}
 	}
 }

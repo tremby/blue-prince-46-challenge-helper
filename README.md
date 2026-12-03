@@ -38,7 +38,11 @@ for `clear`, only what's on the board.
 - `src/checks.rs` – the status checks behind `check`, and the advice behind `hints`.
 - `src/render.rs` – drawing the grid.
 - `src/save.rs` – the save format.
+- `src/exits.rs` – exit types (which list of floorplans a draft draws from, by the cell and side).
 - `src/repl.rs`, `src/main.rs` – the command line.
+- `data/draw_data.json` – data on how draws work (rarities, decks, filters, special draws, exit
+  lists), from datamining posts, a wiki, and a spreadsheet; not used by the tool yet.
+  `tests/draw_data.rs` checks it against the piece registry and the hard rules.
 - `tests/` – tests, including `crosscheck.rs`, which compares answers with those recorded from the
   Python version.
 - `crosscheck/` – scripts which recorded the Python version's answers and replayed plans made here

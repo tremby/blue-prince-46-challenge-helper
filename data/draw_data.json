@@ -10,7 +10,11 @@
 			"P": "User-supplied spreadsheet (appears to be the same data the wiki cites for its rarity table); treated as primary",
 			"U": "User-supplied patch 1.7 community post on Conditional Filters; trusted by the user; overrides P and W where they differ (same author as R). URL: https://www.reddit.com/r/BluePrince/comments/1m4eer1/drafting_mechanics_conditional_filters_making/",
 			"R": "User-supplied Reddit thread by TFMurphy on room-deck drafting (code reading, 1.05.1, Runback section updated later); supersedes W where they differ. URL: https://www.reddit.com/r/BluePrince/comments/1lu20ky/drafting_mechanics_drawing_from_the_room_decks/",
-			"T": "User-supplied TFMurphy posts (same author as R and U): \"Dynamic Rarity -- Room Rarity Changes behind the scenes\" (updated for 1.7.3) and \"V Mode -- What it is and what Day 1 Trophy hunters should know about it\". Supersede W on dynamic rarity where they differ."
+			"T": "User-supplied TFMurphy posts (same author as R and U): \"Dynamic Rarity -- Room Rarity Changes behind the scenes\" (updated for 1.7.3) and \"V Mode -- What it is and what Day 1 Trophy hunters should know about it\". Supersede W on dynamic rarity where they differ.",
+			"X": "User-supplied TFMurphy post \"Drafting Mechanics -- Room Placement Restrictions\" (1.7.3): which floorplans each exit type allows.",
+			"M": "User-supplied TFMurphy post \"Chamber of Mirrors -- Passive and Permanent Effects on Drafting\" (1.7).",
+			"L": "User-supplied TFMurphy post \"Drafting Mechanics -- Weighted Rooms, the Library and Duct Rooms\" (1.05.1). Confirms W on forced draws except the Morning Room.",
+			"O": "User-supplied TFMurphy post \"Drafting Mechanics -- Room Rotation\" (1.05.1); orientation chances, summarized in the digest, not in this file."
 		},
 		"known_gaps": [
 			"Day-bracket boundaries for the rarity table (Fextralife: Days 1-5, 6-24, 25+) are not stated in the sheet; T (V Mode post) corroborates Week 2 rates as usually Days 6-24.",
@@ -29,7 +33,8 @@
 			"2026-12-02 rev 3: source R (deck construction per Exit List, fallback order, failed draws, Any Draws, Rare Check, validation, Runback filter, Conservatory details) and the URLs of sources R and U.",
 			"2026-12-02 rev 4: the Aquarium is in all seven colour lists (sheet tags, in-game display; user decision); the copying room in U is the Guess Bedroom, an upgrade of the Guest Bedroom.",
 			"2026-12-02 rev 5: forced draws (\"Weighted Rooms\"): chances and conditions for Conservatory, Garage, Morning Room and Utility Closet from their wiki pages.",
-			"2026-12-02 rev 6: source T (Dynamic Rarity post for 1.7.3, V Mode post): Chamber of Mirrors, Master Bedroom, Foundation and Utility Closet rules corrected; drafting blocks for Drafting Studio and Master Bedroom; Veteran Mode Week 2 rates from Day 2; manual rarity delay; rooms whose rarity cannot be changed."
+			"2026-12-02 rev 6: source T (Dynamic Rarity post for 1.7.3, V Mode post): Chamber of Mirrors, Master Bedroom, Foundation and Utility Closet rules corrected; drafting blocks for Drafting Studio and Master Bedroom; Veteran Mode Week 2 rates from Day 2; manual rarity delay; rooms whose rarity cannot be changed.",
+			"2026-12-02 rev 7: exit_lists (X), chamber_of_mirrors (M), and the Library, duct-draw, special-draw order and Morning Room details (L)."
 		],
 		"sources_urls": {
 			"R": "https://www.reddit.com/r/BluePrince/comments/1lu20ky/drafting_mechanics_drawing_from_the_room_decks/",
@@ -491,7 +496,7 @@
 		"veteran_mode": "T (V Mode post): with Veteran Mode, Week 2 rates apply from Day 2 onwards (Day 1 unconfirmed; the author suspects not)."
 	},
 	"library_rarity_override": {
-		"source": "W (Library page) and fandom (matches)",
+		"source": "W (Library page), fandom, and L",
 		"applies_when": "Drafting from the Library's sole drafting door. Normal rarity table is ignored. Not applied when using Silver Key or Prism Key from the Library.",
 		"probabilities_percent": {
 			"Commonplace": 0,
@@ -505,7 +510,68 @@
 			"Standard",
 			"Commonplace"
 		],
-		"sheet_corroboration": "P: 'Rare Rooms (Library) 100%' and 'Bookshop (Library) 50%' in Room Chance Buffs; the sheet's text dump says a Hall Pass makes the Bookshop more likely in the Library, so the 50% probably requires it."
+		"sheet_corroboration": "P: 'Rare Rooms (Library) 100%' and 'Bookshop (Library) 50%' in Room Chance Buffs; the sheet's text dump says a Hall Pass makes the Bookshop more likely in the Library, so the 50% probably requires it.",
+		"applies_chance": "L: the Library's rules apply to each slot every round when a random float in [0, 1] is below 1.0, so about one in ten million slots uses the normal rarity table and no Library filter.",
+		"library_filter": {
+			"source": "L",
+			"always": [
+				"Closet",
+				"Storeroom",
+				"Bedroom",
+				"Boudoir",
+				"Guest Bedroom",
+				"Nursery",
+				"Hallway",
+				"Corridor",
+				"Courtyard",
+				"Lavatory",
+				"Maid's Chamber",
+				"Gymnasium",
+				"Darkroom",
+				"Furnace"
+			],
+			"fewer_than_2_gems": [
+				"Attic",
+				"Music Room",
+				"Trophy Room",
+				"Ballroom",
+				"Vault",
+				"Drafting Studio",
+				"Master Bedroom",
+				"Passageway",
+				"Foyer",
+				"Cloister",
+				"Showroom",
+				"Casino",
+				"Throne Room"
+			],
+			"2_or_more_gems": [
+				"Tunnel"
+			],
+			"gems_note": "Gems carried; the Hovel and the Emerald Bracelet don't count."
+		},
+		"free_gem_draws": {
+			"source": "L",
+			"slot1": "Free",
+			"slot2": "Free with 0 gems, otherwise Gem",
+			"slot3": "Gem, unless a weighted room appears; with at least 1 gem it may be the Bookshop"
+		},
+		"bookshop": {
+			"source": "L",
+			"requires": [
+				"at least 1 gem carried",
+				"not yet seen today (drafting it in the Outer Room doesn't count)",
+				"the Library drafted at least 8 times ever (5 with Veteran Mode or Room 46 reached)"
+			],
+			"chance": [
+				"With Veteran Mode or Room 46 reached and a Hall Pass: 90% first.",
+				"Then, if the Bookshop has been drafted 0-1 times before: 50%.",
+				"Otherwise, with a Hall Pass: 60%; else by books bought (Realm & Rune not counted): 0-1 books 60%, 2-4 books 50%, 5+ books 10%."
+			],
+			"on_failure": "Slot 3 makes a Gem draw.",
+			"validation": "Not validated, like weighted rooms."
+		},
+		"sheet_corroboration_note": "L: the sheet's 'Rare Rooms (Library) 100%' is the chance the Library's rules apply, not a priority filter on Rare floorplans."
 	},
 	"free_vs_gem_draw": {
 		"source": "W Drafting/Advanced",
@@ -1079,7 +1145,8 @@
 			"Garage and Utility Closet can be forced draws only once per day: after a successful roll, even one whose draw fails, they cannot be forced draws again that day.",
 			"A failed roll is not retried on redraws but is retried when drafting from a new location, or if the earlier roll never happened (usually because of the Dead End rule).",
 			"Garage and Utility Closet are blocked if slots 1 and 2 are both Dead Ends and slot 2 came from a normal draw.",
-			"Slot 3 special draws are generally not validated."
+			"Slot 3 special draws are generally not validated.",
+			"L: Weighted Rooms are not tried from a Secret Passage or with a Prism Key, Silver Key, or Berry; they are tried from a Cloister of Draxus (its effect is applied in validation, which skips weighted rooms). A failed roll can be retried on a redraw only if a temporary restriction stopped the roll from happening."
 		],
 		"duct_draws": {
 			"applies_to": "Drafting from a duct room, except Electric Eel Aquarium; checked per slot; max 3 per draft",
@@ -1105,7 +1172,38 @@
 			],
 			"selection": "uniform over the filtered list, ignoring rarity",
 			"slot1": "free rooms only (Pump Room, Furnace, Archives, Darkroom, Weight Room)",
-			"from_power_room": "connectors only"
+			"from_power_room": "connectors only",
+			"source": "L",
+			"powered_rooms": [
+				"Garage",
+				"Boiler Room",
+				"Pump Room",
+				"Laboratory",
+				"Laundry Room",
+				"Furnace",
+				"Electric Eel Aquarium"
+			],
+			"connector_rooms": [
+				"Locker Room",
+				"Security",
+				"Passageway",
+				"Archives",
+				"Darkroom",
+				"Weight Room"
+			],
+			"from_connector_room": "any powered or connector room",
+			"boiler_room_bonus": "Applies to the first duct draw only, if the Boiler Room is activated anywhere on the estate (it need not be connected).",
+			"not_with": [
+				"Prism Key",
+				"Silver Key",
+				"Berry"
+			],
+			"electric_eel_aquarium": "Drafting from it gives no duct draws (bug). It is chosen only if it is the only option, or if it comes up again after being discarded once.",
+			"exclusions": "Only rooms that can be drafted at the current exit; floorplans drawn for slots 1 and 2 this round are removed once each (so a duplicate in the lists, as at North Pierce, can repeat).",
+			"slot3_fails_if": "slot 2 made a Free or Gem draw and slots 1 and 2 are both dead ends",
+			"failed_draw": "A duct draw that fails after its chance succeeds still counts towards the chances of later ones in the draft.",
+			"validation": "A duct-draw slot is only validated if a later slot makes a Free or Gem draw, so slot 3 duct draws usually aren't (can repeat a floorplan or be a third dead end).",
+			"columns_note": "In rooms_1_45, powered_room appears to mean any duct room and duct_room a connector room (I)."
 		},
 		"forced_alias": "Forced Draws are also known as \"Weighted Rooms\" (W Drafting/Advanced).",
 		"forced_draws": {
@@ -1127,22 +1225,23 @@
 					"no successful Garage forced roll yet today"
 				],
 				"placement": "West Wing, ranks 4-8, drafted northwards or westwards only",
-				"note": "Its page: the first normal draw per day from a doorway meeting its placement rules has a very high chance; the chance remains until it is drawn. Dynamic Rarity permanently Commonplace; rarity cannot be modified; 3% priority draw with Veteran Mode or from Day 5."
+				"note": "Its page: the first normal draw per day from a doorway meeting its placement rules has a very high chance; the chance remains until it is drawn. Dynamic Rarity permanently Commonplace; rarity cannot be modified; 3% priority draw with Veteran Mode or from Day 5.",
+				"chance_with_west_gate_unlocked_note": "L: a 25% roll, then the 90% one if it fails, so 92.5%; probably a bug."
 			},
 			"Morning Room": {
 				"chance": 0.7,
 				"conditions": [
 					"in today's draft pool (added by Bacon & Eggs; each source adds another)",
-					"a horizontal draft (not along a wing)",
-					"Garage not in the location's draft pool"
+					"drafting at West Pierce or East Pierce (L; the wiki said any horizontal draft on the wings)",
+					"Garage not in the location's Exit List"
 				],
 				"placement": "wings only, not rotatable",
-				"note": "Along a wing its forced draw is ignored entirely, so Utility Closet's can be tried instead."
+				"note": "L: not tried at West Retreat or East Advance (where it is also in the lists), so the Utility Closet can be tried there instead; possibly an oversight."
 			},
 			"Utility Closet": {
 				"chance": 0.2,
 				"conditions": [
-					"not Day 1",
+					"Day 2 or later (L, T)",
 					"West Gate not opened",
 					"Garage already drafted today",
 					"not both slots 1 and 2 Dead Ends, or slot 2 not from a normal draw",
@@ -1150,6 +1249,19 @@
 					"Conservatory and Morning Room not in the draft pool (Morning Room ignored along the wings)"
 				]
 			}
+		},
+		"order_rule_of_thumb": {
+			"source": "L (author's comment)",
+			"order": [
+				"Guaranteed draws",
+				"Prism Key or Secret Passage",
+				"Silver Key",
+				"Weighted Rooms (forced slot-3 draws)",
+				"Library",
+				"Duct Draws",
+				"Normal draw"
+			],
+			"note": "Berry Picker and the Outer Room are separate."
 		}
 	},
 	"draw_attempts": [
@@ -5514,5 +5626,1963 @@
 		"count": "passing cards of that rarity summed over Free and Gem decks, against the Free size limit (3)",
 		"deck_group_choice": "proportional to each group's passing count",
 		"fallback": "same order; failure shuffles all 8 decks and repeats with the same rarity; if still failing the card is unchanged"
+	},
+	"exit_lists": {
+		"source": "X",
+		"location_types": {
+			"corner": [
+				"A1",
+				"A9",
+				"E1",
+				"E9"
+			],
+			"center": "B2-D8 (columns B-D, ranks 2-8)",
+			"south_edge_cells": [
+				"B1",
+				"D1"
+			],
+			"north_edge_cells": [
+				"B9",
+				"D9"
+			],
+			"west_wing": "A2-A8",
+			"east_wing": "E2-E8",
+			"never_drafted": [
+				"C1 (Entrance Hall)",
+				"C9 (Antechamber)"
+			]
+		},
+		"exits": {
+			"center": "any draft into a Center cell",
+			"corner": "any draft into a Corner cell",
+			"south_edge": "into B1 or D1 sideways (from A1, C1, or E1)",
+			"south_pierce": "into B1 or D1 from above",
+			"north_edge": "into B9 or D9 sideways",
+			"north_pierce": "into B9 or D9 from below",
+			"west_advance": "into A2-A8 from below (northwards)",
+			"west_retreat": "into A2-A8 from above (southwards)",
+			"west_pierce": "into A2-A8 from column B (westwards)",
+			"east_advance": "into E2-E8 from below",
+			"east_retreat": "into E2-E8 from above",
+			"east_pierce": "into E2-E8 from column D (eastwards)"
+		},
+		"semantics": [
+			"Each exit has an Exit List; gaining a floorplan adds a copy to every list it is allowed in; drafting one removes a copy from every list in the house.",
+			"Decks for a draft are built from the list of the exit drafted at, so these lists also set each exit's noise.",
+			"Not covered: Outer Rooms, the Bookshop (no placement restrictions, only drafted from the Library), Room 8 and the Secret Garden (not drafted normally).",
+			"Upgraded floorplans are taken to keep their base room's lists (inference, I).",
+			"Each list is built from four sublists (Common or Rare, Free or Gem); North and South Pierce use three, one twice. Only key draws (not modelled) use these categories."
+		],
+		"allowed_exits": {
+			"The Foundation": [
+				"center"
+			],
+			"Spare Room": [
+				"center",
+				"south_edge",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Rotunda": [
+				"center"
+			],
+			"Parlor": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Billiard Room": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Gallery": [
+				"center",
+				"south_edge",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Closet": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Walk-In Closet": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Attic": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Storeroom": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Nook": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Garage": [
+				"west_advance",
+				"west_pierce"
+			],
+			"Music Room": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Locker Room": [
+				"center",
+				"south_edge",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Den": [
+				"center",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Wine Cellar": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Trophy Room": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Ballroom": [
+				"center",
+				"south_edge",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Pantry": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Rumpus Room": [
+				"center",
+				"south_edge",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Vault": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Office": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Drawing Room": [
+				"center",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Study": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Library": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Chamber of Mirrors": [
+				"center"
+			],
+			"The Pool": [
+				"center",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Drafting Studio": [
+				"center",
+				"south_edge",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Utility Closet": [
+				"center",
+				"corner",
+				"south_edge",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Boiler Room": [
+				"center",
+				"west_retreat",
+				"east_advance"
+			],
+			"Pump Room": [
+				"center",
+				"corner",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Security": [
+				"center",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Workshop": [
+				"center",
+				"south_edge",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Laboratory": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Sauna": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Coat Check": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Mail Room": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Freezer": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Dining Room": [
+				"center",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Observatory": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Conference Room": [
+				"center",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Aquarium": [
+				"center",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Bedroom": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Boudoir": [
+				"center",
+				"corner",
+				"south_pierce",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Guest Bedroom": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Nursery": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Servant's Quarters": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Bunk Room": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Her Ladyship's Chamber": [
+				"west_retreat"
+			],
+			"Master Bedroom": [
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Hallway": [
+				"center",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce"
+			],
+			"West Wing Hall": [
+				"west_advance",
+				"west_retreat",
+				"west_pierce"
+			],
+			"East Wing Hall": [
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Corridor": [
+				"center",
+				"south_edge",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Passageway": [
+				"center"
+			],
+			"Secret Passage": [
+				"center",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Foyer": [
+				"center",
+				"south_edge",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Great Hall": [
+				"center"
+			],
+			"Terrace": [
+				"west_pierce",
+				"east_pierce"
+			],
+			"Patio": [
+				"west_advance",
+				"west_pierce",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Courtyard": [
+				"center",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Cloister": [
+				"center"
+			],
+			"Veranda": [
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Greenhouse": [
+				"west_retreat",
+				"east_advance"
+			],
+			"Morning Room": [
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_pierce"
+			],
+			"Commissary": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Kitchen": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Locksmith": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Showroom": [
+				"center",
+				"south_edge",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Laundry Room": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"The Armory": [
+				"center",
+				"corner",
+				"south_edge",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Mount Holly Gift Shop": [
+				"center",
+				"south_edge",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Lavatory": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Chapel": [
+				"center",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Maid's Chamber": [
+				"center",
+				"corner",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Archives": [
+				"center"
+			],
+			"Gymnasium": [
+				"center",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Darkroom": [
+				"center",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Weight Room": [
+				"center"
+			],
+			"Furnace": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Dovecote": [
+				"center",
+				"south_pierce",
+				"north_pierce",
+				"west_pierce",
+				"east_pierce"
+			],
+			"The Kennel": [
+				"center",
+				"south_edge",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Clock Tower": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_retreat",
+				"west_pierce",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Classroom": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Solarium": [
+				"center",
+				"corner",
+				"south_pierce",
+				"north_pierce",
+				"west_retreat",
+				"west_pierce",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Dormitory": [
+				"center",
+				"corner",
+				"north_edge",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Vestibule": [
+				"center"
+			],
+			"Casino": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Planetarium": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Mechanarium": [
+				"center"
+			],
+			"Treasure Trove": [
+				"center",
+				"corner",
+				"south_edge",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Throne Room": [
+				"center",
+				"west_pierce",
+				"east_pierce"
+			],
+			"Lost & Found": [
+				"center",
+				"corner",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			],
+			"Conservatory": [
+				"corner"
+			],
+			"Tunnel": [
+				"center",
+				"west_advance",
+				"west_retreat",
+				"east_advance",
+				"east_retreat"
+			],
+			"Closed Exhibit": [
+				"center",
+				"south_pierce",
+				"north_edge",
+				"north_pierce",
+				"west_advance",
+				"west_retreat",
+				"west_pierce",
+				"east_advance",
+				"east_retreat",
+				"east_pierce"
+			]
+		},
+		"dynamic": {
+			"Garage": "Only at West Advance or West Pierce into ranks 4-8: removed from those lists when drafting into rank 2 or 3, added back for rank 4+ if not drafted; always removed at East Pierce (shared sublist).",
+			"The Foundation": "Never into C8 or a rank 2 Center cell; a 90% chance of being removed from the Center list when drafting into rank 3 (added back otherwise).",
+			"Tunnel": "Blocked from drafting when drafting into Center from the west or east, until a draft into Center from the north or south (so it can't appear in the wings meanwhile).",
+			"Secret Passage": "Blocked when drafting West or East Advance into rank 8 or Retreat into rank 2 (also the Spare Room if upgraded to Spare Secret Passage), until another West or East Advance or Retreat draft.",
+			"Greenhouse": "Blocked when drafting north from E1, until just before another East Advance draft (so also absent from West Retreat meanwhile).",
+			"Classroom": "Only the Drafting Studio's Classroom can be drafted at North or South Pierce; its North/South Edge sublist differs from the others'."
+		}
+	},
+	"chamber_of_mirrors": {
+		"source": "M",
+		"mirror_rooms": [
+			"Spare Room",
+			"Rotunda",
+			"Parlor",
+			"Billiard Room",
+			"Closet",
+			"Walk-In Closet",
+			"Attic",
+			"Storeroom",
+			"Nook",
+			"Music Room",
+			"Den",
+			"Trophy Room",
+			"Ballroom",
+			"Pantry",
+			"Rumpus Room",
+			"Vault",
+			"Drawing Room",
+			"Library",
+			"Security",
+			"Workshop",
+			"Laboratory",
+			"Dining Room",
+			"Observatory",
+			"Conference Room",
+			"Aquarium",
+			"Bedroom",
+			"Boudoir",
+			"Guest Bedroom",
+			"Nursery",
+			"Bunk Room",
+			"Her Ladyship's Chamber",
+			"Master Bedroom",
+			"Hallway",
+			"West Wing Hall",
+			"East Wing Hall",
+			"Corridor",
+			"Passageway",
+			"Foyer",
+			"Terrace",
+			"Patio",
+			"Courtyard",
+			"Cloister",
+			"Veranda",
+			"Morning Room",
+			"Lavatory",
+			"Maid's Chamber",
+			"Archives",
+			"Gymnasium",
+			"Weight Room",
+			"Solarium"
+		],
+		"passive_effect": [
+			"Applies once the Chamber of Mirrors is drafted, for the rest of the day.",
+			"A Mirror Room not yet drafted today is not removed from the Exit Lists the first time it is drafted (one extra draft; no higher chance of drawing it, since only one copy is in the lists at a time). Later drafts remove a copy as usual.",
+			"A Mirror Room already drafted when the Chamber is drafted gets a Mirror Copy added to the Exit Lists below (mirror_copy_lists).",
+			"The Classroom is not a Mirror Room, but once both the Chamber and the Schoolhouse are drafted an extra Classroom is added (any exit but North and South Pierce); none is added once a 9th Classroom has been drafted."
+		],
+		"mirror_copy_lists": {
+			"identical": [
+				"Rotunda",
+				"Music Room",
+				"Trophy Room",
+				"Ballroom",
+				"Master Bedroom",
+				"West Wing Hall",
+				"East Wing Hall",
+				"Passageway",
+				"Foyer",
+				"Terrace",
+				"Patio",
+				"Cloister",
+				"Veranda",
+				"Maid's Chamber",
+				"Archives",
+				"Weight Room"
+			],
+			"never_added": [
+				"Bunk Room",
+				"Her Ladyship's Chamber",
+				"Morning Room"
+			],
+			"missing_exits": {
+				"Spare Room": [
+					"north_edge"
+				],
+				"Parlor": [
+					"north_edge"
+				],
+				"Closet": [
+					"north_edge"
+				],
+				"Storeroom": [
+					"north_edge"
+				],
+				"Nook": [
+					"north_edge"
+				],
+				"Den": [
+					"north_edge"
+				],
+				"Bedroom": [
+					"north_edge"
+				],
+				"Guest Bedroom": [
+					"north_edge"
+				],
+				"Hallway": [
+					"north_edge"
+				],
+				"Corridor": [
+					"north_edge"
+				],
+				"Lavatory": [
+					"north_edge"
+				],
+				"Attic": [
+					"west_pierce",
+					"east_pierce"
+				],
+				"Workshop": [
+					"south_edge"
+				],
+				"Conference Room": [
+					"south_edge"
+				],
+				"Boudoir": [
+					"corner",
+					"north_pierce",
+					"south_pierce"
+				],
+				"Nursery": [
+					"north_pierce",
+					"south_pierce"
+				],
+				"Courtyard": [
+					"north_edge",
+					"south_edge",
+					"north_pierce",
+					"south_pierce"
+				]
+			},
+			"changed": {
+				"Billiard Room": {
+					"center": {
+						"original": "Rare Free",
+						"copy": "Common Free"
+					},
+					"corner": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					},
+					"south_edge": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					},
+					"north_edge": {
+						"original": "Common Free",
+						"copy": null
+					},
+					"south_pierce": {
+						"original": "Rare Free",
+						"copy": "Common Free+Gem"
+					},
+					"north_pierce": {
+						"original": "Rare Free",
+						"copy": "Common Free"
+					},
+					"west_advance": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					},
+					"west_retreat": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					},
+					"east_advance": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					},
+					"east_retreat": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					},
+					"west_pierce": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					},
+					"east_pierce": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					}
+				},
+				"Walk-In Closet": {
+					"center": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"corner": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					},
+					"south_edge": {
+						"original": "Rare Gem",
+						"copy": null
+					},
+					"north_edge": {
+						"original": "Rare Gem",
+						"copy": "Common Free"
+					},
+					"south_pierce": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"north_pierce": {
+						"original": "Common+Rare Gem",
+						"copy": "Rare Free"
+					},
+					"west_advance": {
+						"original": "Rare Gem",
+						"copy": "Common Free"
+					},
+					"west_retreat": {
+						"original": "Rare Gem",
+						"copy": "Common Free"
+					},
+					"east_advance": {
+						"original": "Rare Gem",
+						"copy": "Common Free"
+					},
+					"east_retreat": {
+						"original": "Rare Gem",
+						"copy": "Common Free"
+					},
+					"west_pierce": {
+						"original": "Common Gem",
+						"copy": "Common Free"
+					},
+					"east_pierce": {
+						"original": "Common Gem",
+						"copy": "Common Free"
+					}
+				},
+				"Pantry": {
+					"center": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"corner": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"south_edge": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"north_edge": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"south_pierce": {
+						"original": "Common Free+Gem",
+						"copy": null
+					},
+					"north_pierce": {
+						"original": "Common Free",
+						"copy": null
+					},
+					"west_advance": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"west_retreat": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"east_advance": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"east_retreat": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"west_pierce": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"east_pierce": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					}
+				},
+				"Rumpus Room": {
+					"center": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"south_edge": {
+						"original": "Rare Gem",
+						"copy": null
+					},
+					"north_edge": {
+						"original": "Rare Gem",
+						"copy": "Common Free"
+					},
+					"west_advance": {
+						"original": "Common Gem",
+						"copy": "Common Free"
+					},
+					"west_retreat": {
+						"original": "Common Gem",
+						"copy": "Common Free"
+					},
+					"east_advance": {
+						"original": "Common Gem",
+						"copy": "Common Free"
+					},
+					"east_retreat": {
+						"original": "Common Gem",
+						"copy": "Common Free"
+					}
+				},
+				"Vault": {
+					"center": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"corner": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"south_edge": {
+						"original": "Rare Gem",
+						"copy": null
+					},
+					"north_edge": {
+						"original": "Rare Gem",
+						"copy": "Common Free"
+					},
+					"south_pierce": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"north_pierce": {
+						"original": "Common+Rare Gem",
+						"copy": "Rare Free"
+					},
+					"west_advance": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"west_retreat": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"east_advance": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"east_retreat": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"west_pierce": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"east_pierce": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					}
+				},
+				"Drawing Room": {
+					"center": {
+						"original": "Common Gem",
+						"copy": "Common Gem"
+					},
+					"south_edge": {
+						"original": "Common Gem",
+						"copy": "Common Gem"
+					},
+					"north_edge": {
+						"original": "Common Free+Gem",
+						"copy": "Common Gem"
+					},
+					"south_pierce": {
+						"original": "Common Free+Gem",
+						"copy": null
+					},
+					"north_pierce": {
+						"original": "Common Free",
+						"copy": null
+					},
+					"west_advance": {
+						"original": "Common Gem",
+						"copy": "Common Gem"
+					},
+					"west_retreat": {
+						"original": "Common Gem",
+						"copy": "Common Gem"
+					},
+					"east_advance": {
+						"original": "Common Gem",
+						"copy": "Common Gem"
+					},
+					"east_retreat": {
+						"original": "Common Gem",
+						"copy": "Common Gem"
+					},
+					"west_pierce": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"east_pierce": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					}
+				},
+				"Library": {
+					"center": {
+						"original": "Rare Free",
+						"copy": "Common Free"
+					},
+					"corner": {
+						"original": "Rare Free",
+						"copy": "Common Free"
+					},
+					"south_edge": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					},
+					"north_edge": {
+						"original": "Common Free",
+						"copy": null
+					},
+					"south_pierce": {
+						"original": "Rare Free",
+						"copy": "Common Free+Gem"
+					},
+					"north_pierce": {
+						"original": "Rare Free",
+						"copy": "Common Free"
+					},
+					"west_advance": {
+						"original": "Rare Free",
+						"copy": "Common Free"
+					},
+					"west_retreat": {
+						"original": "Rare Free",
+						"copy": "Common Free"
+					},
+					"east_advance": {
+						"original": "Rare Free",
+						"copy": "Common Free"
+					},
+					"east_retreat": {
+						"original": "Rare Free",
+						"copy": "Common Free"
+					},
+					"west_pierce": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					},
+					"east_pierce": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					}
+				},
+				"Security": {
+					"center": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					},
+					"south_edge": {
+						"original": "Rare Gem",
+						"copy": null
+					},
+					"north_edge": {
+						"original": "Rare Gem",
+						"copy": "Common Free"
+					},
+					"south_pierce": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"north_pierce": {
+						"original": "Common+Rare Gem",
+						"copy": "Rare Free"
+					},
+					"west_advance": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"west_retreat": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"east_advance": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"east_retreat": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"west_pierce": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					},
+					"east_pierce": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					}
+				},
+				"Laboratory": {
+					"center": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"corner": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"south_edge": {
+						"original": "Rare Gem",
+						"copy": "Rare Gem"
+					},
+					"north_edge": {
+						"original": "Rare Gem",
+						"copy": "Rare Gem"
+					},
+					"south_pierce": {
+						"original": "Rare Gem",
+						"copy": "Rare Gem"
+					},
+					"north_pierce": {
+						"original": "Common+Rare Gem",
+						"copy": "Common+Rare Gem"
+					},
+					"west_advance": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"west_retreat": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"east_advance": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"east_retreat": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"west_pierce": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"east_pierce": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					}
+				},
+				"Dining Room": {
+					"center": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"south_edge": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"north_edge": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"south_pierce": {
+						"original": "Common Free+Gem",
+						"copy": null
+					},
+					"north_pierce": {
+						"original": "Common Free",
+						"copy": null
+					},
+					"west_advance": {
+						"original": "Rare Free",
+						"copy": "Common Gem"
+					},
+					"west_retreat": {
+						"original": "Rare Free",
+						"copy": "Common Gem"
+					},
+					"east_advance": {
+						"original": "Rare Free",
+						"copy": "Common Gem"
+					},
+					"east_retreat": {
+						"original": "Rare Free",
+						"copy": "Common Gem"
+					},
+					"west_pierce": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					},
+					"east_pierce": {
+						"original": "Common Free",
+						"copy": "Common Gem"
+					}
+				},
+				"Observatory": {
+					"center": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					},
+					"corner": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					},
+					"south_edge": {
+						"original": "Common Gem",
+						"copy": null
+					},
+					"north_edge": {
+						"original": "Common Gem",
+						"copy": "Common Free"
+					},
+					"south_pierce": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"north_pierce": {
+						"original": "Common+Rare Gem",
+						"copy": "Rare Free"
+					},
+					"west_advance": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					},
+					"west_retreat": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					},
+					"east_advance": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					},
+					"east_retreat": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					},
+					"west_pierce": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					},
+					"east_pierce": {
+						"original": "Common Gem",
+						"copy": "Rare Free"
+					}
+				},
+				"Aquarium": {
+					"center": {
+						"original": "Rare Gem",
+						"copy": "Rare Gem"
+					},
+					"south_edge": {
+						"original": "Rare Gem",
+						"copy": "Rare Gem"
+					},
+					"north_edge": {
+						"original": "Rare Gem",
+						"copy": "Rare Gem"
+					},
+					"south_pierce": {
+						"original": "Rare Gem",
+						"copy": "Rare Gem"
+					},
+					"north_pierce": {
+						"original": "Common+Rare Gem",
+						"copy": "Common+Rare Gem"
+					},
+					"west_advance": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"west_retreat": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"east_advance": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"east_retreat": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"west_pierce": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					},
+					"east_pierce": {
+						"original": "Common Gem",
+						"copy": "Rare Gem"
+					}
+				},
+				"Gymnasium": {
+					"center": {
+						"original": "Common Free",
+						"copy": "Rare Free"
+					},
+					"south_edge": {
+						"original": null,
+						"copy": null
+					},
+					"north_edge": {
+						"original": "Common Free",
+						"copy": "Common Free"
+					},
+					"south_pierce": {
+						"original": "Rare Free",
+						"copy": "Rare Free"
+					},
+					"north_pierce": {
+						"original": "Rare Free",
+						"copy": "Rare Free"
+					},
+					"west_advance": {
+						"original": "Rare Free",
+						"copy": "Rare Free"
+					},
+					"west_retreat": {
+						"original": "Rare Free",
+						"copy": "Rare Free"
+					},
+					"east_advance": {
+						"original": "Rare Free",
+						"copy": "Rare Free"
+					},
+					"east_retreat": {
+						"original": "Rare Free",
+						"copy": "Rare Free"
+					},
+					"west_pierce": {
+						"original": "Rare Free",
+						"copy": "Rare Free"
+					},
+					"east_pierce": {
+						"original": "Rare Free",
+						"copy": "Rare Free"
+					}
+				},
+				"Solarium": {
+					"center": {
+						"original": "Rare Gem",
+						"copy": null
+					},
+					"corner": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"south_edge": {
+						"original": null,
+						"copy": null
+					},
+					"north_edge": {
+						"original": null,
+						"copy": "Common Free"
+					},
+					"south_pierce": {
+						"original": "Rare Gem",
+						"copy": "Rare Free"
+					},
+					"north_pierce": {
+						"original": "Common+Rare Gem",
+						"copy": "Rare Free"
+					},
+					"west_advance": {
+						"original": null,
+						"copy": "Common Free"
+					},
+					"east_advance": {
+						"original": null,
+						"copy": "Common Free"
+					},
+					"west_retreat": {
+						"original": "Common Gem",
+						"copy": "Common Free"
+					},
+					"east_retreat": {
+						"original": "Common Gem",
+						"copy": "Common Free"
+					},
+					"west_pierce": {
+						"original": "Common Gem",
+						"copy": "Common Free"
+					},
+					"east_pierce": {
+						"original": "Common Gem",
+						"copy": "Common Free"
+					}
+				}
+			},
+			"note": "For the changed rooms, each exit gives the original's and the copy's list (Common or Rare, Free or Gem; null where not allowed). The list category only matters for key draws; normal draws use the floorplan's base cost. Copies in different lists for the same exit merge: decks take only the most copies in any one list, and drafting removes one from every list."
+		},
+		"permanent_duplicates": {
+			"note": "After a minor puzzle, two floorplans a day each offer a permanent extra copy of a room, added to the pool now and at the start of every later day; unlike the passive effect, these are in the pool alongside the original, so raise the chance of drawing it.",
+			"near_entrance_options": [
+				"Rotunda",
+				"Parlor",
+				"Billiard Room",
+				"Closet",
+				"Attic",
+				"Storeroom",
+				"Nook",
+				"Wine Cellar",
+				"Library",
+				"Security",
+				"Laboratory",
+				"Observatory",
+				"Aquarium",
+				"Boudoir",
+				"Passageway",
+				"Courtyard"
+			],
+			"far_options": [
+				"Spare Room",
+				"Music Room",
+				"Den",
+				"Trophy Room",
+				"Pantry",
+				"Drawing Room",
+				"Workshop",
+				"Dining Room",
+				"Conference Room",
+				"Boudoir",
+				"Gymnasium",
+				"West Wing Hall",
+				"East Wing Hall",
+				"Cloister",
+				"Cloister",
+				"Veranda"
+			],
+			"options_note": "Each option equally likely (Cloister listed twice). Spare Room is removed from the far options once its extra copy is collected; Observatory, once both are collected, leaves a blank floorplan that can't be picked up.",
+			"limits": {
+				"Spare Room": 1,
+				"Observatory": 2
+			},
+			"missing_exits": {
+				"Spare Room": [
+					"north_edge"
+				],
+				"Parlor": [
+					"north_edge"
+				],
+				"Billiard Room": [
+					"north_edge"
+				],
+				"Closet": [
+					"north_edge"
+				],
+				"Storeroom": [
+					"north_edge"
+				],
+				"Nook": [
+					"north_edge"
+				],
+				"Den": [
+					"north_edge"
+				],
+				"Wine Cellar": [
+					"north_edge"
+				],
+				"Pantry": [
+					"north_edge"
+				],
+				"Library": [
+					"north_edge"
+				],
+				"Workshop": [
+					"north_edge"
+				],
+				"Trophy Room": [
+					"north_edge",
+					"south_edge"
+				],
+				"Dining Room": [
+					"west_advance",
+					"west_retreat",
+					"east_advance",
+					"east_retreat"
+				],
+				"Observatory": [
+					"north_pierce",
+					"south_pierce"
+				],
+				"Courtyard": [
+					"north_edge",
+					"south_edge"
+				]
+			},
+			"other_differences": {
+				"Boudoir": "Duplicates may also be drafted at South Edge (not the original).",
+				"Drawing Room": "Duplicates are only in North Edge's Common Gem list, not also its Common Free list.",
+				"Security": "Duplicates are in the West and East Edge Common Gem lists, not Rare Gem."
+			},
+			"removal_order": "Drafting removes a copy from every list, so lists with fewer copies run out first: the copies drafted at more exits are used up first."
+		}
 	}
 }
