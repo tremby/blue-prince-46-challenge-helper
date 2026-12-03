@@ -173,7 +173,7 @@ roster! {
 	NOO = "noo", "nook", L, Free;
 	MUS = "mus", "music-room", L, Free, cost: 2;
 	TRO = "tro", "trophy-room", L, Free;
-	PAN = "pan", "pantry", L, Free, cost: 1;
+	PAN = "pan", "pantry", L, Free;
 	OFF = "off", "office", L, Free, cost: 2;
 	LIB = "lib", "library", L, Free;
 	LAB = "lab", "laboratory", L, Free, cost: 1;
@@ -218,7 +218,7 @@ mod tests {
 	#[test]
 	fn costs() {
 		let total: u32 = PieceId::all().map(|p| p.def().cost as u32).sum();
-		assert_eq!(total, 29);
+		assert_eq!(total, 28);
 		assert_eq!(
 			(
 				ROT.def().cost,

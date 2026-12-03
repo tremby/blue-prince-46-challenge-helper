@@ -54,9 +54,9 @@ const ROOMS: [(PieceId, u64); 42] = [
 ];
 
 /// Pieces whose registry cost differs from the data's base cost.
-/// The trophy room's cost is axed (the data keeps the original 5); the
-/// pantry is free in the data. Remove each as the registry catches up.
-const COST_EXCEPTIONS: [PieceId; 2] = [pieces::TRO, pieces::PAN];
+/// The trophy room's cost is axed (the data keeps the original 5). Remove
+/// it as the registry catches up.
+const COST_EXCEPTIONS: [PieceId; 1] = [pieces::TRO];
 
 fn data() -> Value {
 	serde_json::from_str(DATA).expect("data/draw_data.json parses")
