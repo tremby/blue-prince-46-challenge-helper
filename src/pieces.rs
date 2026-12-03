@@ -166,9 +166,9 @@ roster! {
 	CNF = "cnf", "conference-room", T, Free;
 	SPR = "spr", "spare-room", I, Constrained, color: Color::Violet;
 	RUM = "rum", "rumpus-room", I, Free, cost: 1;
-	DRF = "drf", "drafting-room", I, Free, cost: 2;
+	DRF = "drf", "drafting-studio", I, Free, cost: 2;
 	WOR = "wor", "workshop", I, Free;
-	PAR = "par", "parlour", L, Constrained, color: Color::Red;
+	PAR = "par", "parlor", L, Constrained, color: Color::Red;
 	BIL = "bil", "billiard-room", L, Free;
 	NOO = "noo", "nook", L, Free;
 	MUS = "mus", "music-room", L, Free, cost: 2;
