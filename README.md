@@ -39,14 +39,18 @@ for `clear`, only what's on the board.
 - `src/render.rs` – drawing the grid.
 - `src/save.rs` – the save format.
 - `src/exits.rs` – exit types (which list of floorplans a draft draws from, by the cell and side).
+- `src/rarity.rs` – the draw state (day, Veteran Mode, Room 46, counters, flags, rarity
+  overrides) and what follows from it: each slot's rarity odds, deck search order and sizes,
+  rooms blocked for the day, and each room's rarity at the start of the day.
 - `src/repl.rs`, `src/main.rs` – the command line.
 - `data/draw_data.json` – data on how draws work (rarities, decks, filters, special draws, exit
-  lists), from datamining posts, a wiki, and a spreadsheet; not used by the tool yet.
+  lists), from datamining posts, a wiki, and a spreadsheet; so far only `src/rarity.rs` uses it.
   `tests/draw_data.rs` checks it against the piece registry and the hard rules.
 - `tests/` – tests, including `crosscheck.rs`, which compares answers with those recorded from the
   Python version.
 - `crosscheck/` – scripts which recorded the Python version's answers and replayed plans made here
-  through it (see below), plus a corpus of grids for timing.
+  through it (see below), the Python rarity resolver with its recorder, and a corpus of grids for
+  timing.
 - `examples/` – `bench` times feasibility checks during simulated play; `plans` writes plans for
   `crosscheck/check_plans.py`; `probe` searches one grid (from the start, given none).
 
@@ -406,4 +410,12 @@ checkout of the Python version; point `PIPES_PYTHON` at it:
 git worktree add ../pipes-python "$(git log --format=%H -1 --grep='^Add the command line, and a readme')"
 PIPES_PYTHON=../pipes-python python3 crosscheck/gen.py
 cargo run --release --example plans 20 | PIPES_PYTHON=../pipes-python python3 crosscheck/check_plans.py
+```
+
+`tests/draw_state.json` likewise holds the Python rarity resolver's answers on 522 draw states,
+and `tests/rarity.rs` checks `src/rarity.rs` against them.
+The resolver is in this repository, so recording them again needs no checkout:
+
+```
+python3 crosscheck/draw_state_gen.py
 ```

@@ -7,6 +7,7 @@ pub mod geom;
 pub mod grid;
 pub mod pieces;
 pub mod plan;
+pub mod rarity;
 pub mod render;
 pub mod repl;
 pub mod rules;
