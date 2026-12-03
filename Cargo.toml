@@ -2,7 +2,7 @@
 name = "pipes"
 version = "0.1.0"
 edition = "2024"
-description = "Interactive solver for the 5×9 pipes puzzle"
+description = "Interactive solver for the Blue Prince 46-room challenge"
 publish = false
 
 [dependencies]
