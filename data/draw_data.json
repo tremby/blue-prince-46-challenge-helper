@@ -14,7 +14,6 @@
 		"known_gaps": [
 			"Day-bracket boundaries for the rarity table (Fextralife: Days 1-5, 6-24, 25+) are not stated in the sheet.",
 			"Fextralife disagrees with the sheet for late slot 3 at ranks 6-9 (possible newer patch). Sheet used as primary.",
-			"Chances for Garage, Morning Room and Utility Closet forced draws not read.",
 			"Wiki pages were read via a summarising tool, so wiki-sourced numbers should be spot-checked.",
 			"Priority filters: timing is per slot Draw 1 (U); the deck-size check counts accepted cards (R).",
 			"Source R is written for 1.05.1 (Runback section revised later); not re-verified against 1.7.x."
@@ -27,7 +26,8 @@
 		"revisions": [
 			"2026-12-02 rev 2: patch 1.7 values (Blueprints 40%, Shops 30%, Secret Passage filter move) folded into sheet_room_chance_buffs, effect_triggered and notes; original sheet values kept as chance_sheet_original.",
 			"2026-12-02 rev 3: source R (deck construction per Exit List, fallback order, failed draws, Any Draws, Rare Check, validation, Runback filter, Conservatory details) and the URLs of sources R and U.",
-			"2026-12-02 rev 4: the Aquarium is in all seven colour lists (sheet tags, in-game display; user decision); the copying room in U is the Guess Bedroom, an upgrade of the Guest Bedroom."
+			"2026-12-02 rev 4: the Aquarium is in all seven colour lists (sheet tags, in-game display; user decision); the copying room in U is the Guess Bedroom, an upgrade of the Guest Bedroom.",
+			"2026-12-02 rev 5: forced draws (\"Weighted Rooms\"): chances and conditions for Conservatory, Garage, Morning Room and Utility Closet from their wiki pages."
 		],
 		"sources_urls": {
 			"R": "https://www.reddit.com/r/BluePrince/comments/1lu20ky/drafting_mechanics_drawing_from_the_room_decks/",
@@ -1070,11 +1070,13 @@
 			"Utility Closet"
 		],
 		"forced_notes": [
-			"Conservatory forced draw: 15% chance, no other conditions (Conservatory page); only into corners.",
-			"Garage and Utility Closet appear as a forced draw at most once per day.",
-			"Blocked for Garage and Utility Closet if the previous two rooms were both Dead Ends (when slot 2 was a normal draw).",
-			"A failed roll is not retried on redraws but is retried in a new location.",
-			"Chances for Garage, Morning Room and Utility Closet were not read."
+			"Checked for slot 3 only; never from special drafting; the room must still be in the location's draft pool.",
+			"Only one forced draw is tried per draft, in priority order; a room still in the location's pool blocks lower-priority entries from being tried even when its own conditions are not met (Morning Room is only in the pool at some doors, so Utility Closet can get its chance there).",
+			"If the room was already offered in slot 1 or 2, the roll still happens, but a success makes the forced draw fail.",
+			"Garage and Utility Closet can be forced draws only once per day: after a successful roll, even one whose draw fails, they cannot be forced draws again that day.",
+			"A failed roll is not retried on redraws but is retried when drafting from a new location, or if the earlier roll never happened (usually because of the Dead End rule).",
+			"Garage and Utility Closet are blocked if slots 1 and 2 are both Dead Ends and slot 2 came from a normal draw.",
+			"Slot 3 special draws are generally not validated."
 		],
 		"duct_draws": {
 			"applies_to": "Drafting from a duct room, except Electric Eel Aquarium; checked per slot; max 3 per draft",
@@ -1101,6 +1103,50 @@
 			"selection": "uniform over the filtered list, ignoring rarity",
 			"slot1": "free rooms only (Pump Room, Furnace, Archives, Darkroom, Weight Room)",
 			"from_power_room": "connectors only"
+		},
+		"forced_alias": "Forced Draws are also known as \"Weighted Rooms\" (W Drafting/Advanced).",
+		"forced_draws": {
+			"source": "W (room pages: Conservatory, Garage, Morning Room, Utility Closet)",
+			"Conservatory": {
+				"chance": 0.15,
+				"conditions": [
+					"in the draft pool (permanently added once its floorplan is found on the estate)"
+				],
+				"placement": "corners only",
+				"note": "\"first draw in each corner\" on its page; no other conditions"
+			},
+			"Garage": {
+				"chance": 0.9,
+				"chance_with_west_gate_unlocked": 0.925,
+				"conditions": [
+					"Veteran Mode, or Day 3 or later",
+					"not both slots 1 and 2 Dead Ends, or slot 2 not from a normal draw",
+					"no successful Garage forced roll yet today"
+				],
+				"placement": "West Wing, ranks 4-8, drafted northwards or westwards only",
+				"note": "Its page: the first normal draw per day from a doorway meeting its placement rules has a very high chance; the chance remains until it is drawn. Dynamic Rarity permanently Commonplace; rarity cannot be modified; 3% priority draw with Veteran Mode or from Day 5."
+			},
+			"Morning Room": {
+				"chance": 0.7,
+				"conditions": [
+					"in today's draft pool (added by Bacon & Eggs; each source adds another)",
+					"a horizontal draft (not along a wing)",
+					"Garage not in the location's draft pool"
+				],
+				"placement": "wings only, not rotatable",
+				"note": "Along a wing its forced draw is ignored entirely, so Utility Closet's can be tried instead."
+			},
+			"Utility Closet": {
+				"chance": 0.2,
+				"conditions": [
+					"not Day 1",
+					"West Gate not opened",
+					"Garage already drafted today",
+					"not both slots 1 and 2 Dead Ends, or slot 2 not from a normal draw",
+					"no successful Utility Closet forced roll yet today",
+					"Conservatory and Morning Room not in the draft pool (Morning Room ignored along the wings)"
+				]
+			}
 		}
 	},
 	"draw_attempts": [
