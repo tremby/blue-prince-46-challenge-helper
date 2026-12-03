@@ -16,7 +16,7 @@
 			"Fextralife disagrees with the sheet for late slot 3 at ranks 6-9 (possible newer patch). Sheet used as primary.",
 			"Chances for Garage, Morning Room and Utility Closet forced draws not read.",
 			"Wiki pages were read via a summarising tool, so wiki-sourced numbers should be spot-checked.",
-			"Priority filters: timing is per slot Draw 1 (U); the deck-size check counts accepted cards (R); whether the Aquarium is in the Violet list remains unknown.",
+			"Priority filters: timing is per slot Draw 1 (U); the deck-size check counts accepted cards (R).",
 			"Source R is written for 1.05.1 (Runback section revised later); not re-verified against 1.7.x."
 		],
 		"game_version": {
@@ -26,7 +26,8 @@
 		},
 		"revisions": [
 			"2026-12-02 rev 2: patch 1.7 values (Blueprints 40%, Shops 30%, Secret Passage filter move) folded into sheet_room_chance_buffs, effect_triggered and notes; original sheet values kept as chance_sheet_original.",
-			"2026-12-02 rev 3: source R (deck construction per Exit List, fallback order, failed draws, Any Draws, Rare Check, validation, Runback filter, Conservatory details) and the URLs of sources R and U."
+			"2026-12-02 rev 3: source R (deck construction per Exit List, fallback order, failed draws, Any Draws, Rare Check, validation, Runback filter, Conservatory details) and the URLs of sources R and U.",
+			"2026-12-02 rev 4: the Aquarium is in all seven colour lists (sheet tags, in-game display; user decision); the copying room in U is the Guess Bedroom, an upgrade of the Guest Bedroom."
 		],
 		"sources_urls": {
 			"R": "https://www.reddit.com/r/BluePrince/comments/1lu20ky/drafting_mechanics_drawing_from_the_room_decks/",
@@ -671,9 +672,7 @@
 	"priority_draws": {
 		"source": "W",
 		"semantics": "Active on Draw 1 of each slot (U); each listed floorplan independently accepted or rejected per filter; accepted floorplans surviving other filters compete only with each other, else Draw 2 (plain random) runs. Multiple sources on one room combine as 1 - prod(1 - p) (Aquarium: 3% and 13% give 15.61%). Same filter twice does not stack.",
-		"open_questions": [
-			"Is the Aquarium in the Violet list?"
-		],
+		"open_questions": [],
 		"always_active": [
 			{
 				"rooms": [
@@ -841,7 +840,7 @@
 			"different_filters_same_room": "Each floorplan rolls each filter independently; chances compound as 1 - prod(1 - p) (W; Aquarium 3% + 13% = 15.61%).",
 			"scepter_strength": "No separate number: the wiki says it works in exactly the same way as Banner of the King on that colour; use the Banner colour chances.",
 			"scepter_colour_change": "Resets all colour filters except the Banner's; Greenhouse and Furnace filters return at the start of the next draft unless that draft is under Cloister of Draxus (W).",
-			"multi_criterion_rooms": "A room passes if any active filter accepts it. Per U, Aquarium appears to sit in Orange, Green, Yellow and Red lists (a mimicking Guest Bedroom gains those), not Blue or Black; Violet unknown (I). Wiki: Prism Key and Secret Passage drafts never filter it out."
+			"multi_criterion_rooms": "A room passes if any active filter accepts it. The Aquarium is in all seven colour lists (sheet tags; shown and described with all seven in game; user decision). Wiki: Prism Key and Secret Passage drafts never filter it out."
 		},
 		"items_and_sources_affecting_draws": [
 			"Banner of the King (King power), Royal Scepter, Furnace, Greenhouse: colour filters",
@@ -1038,7 +1037,6 @@
 				]
 			],
 			"colour_changes_note": "Closet, Parlor, Billiard Room and Spare Room leave Blue only the following day.",
-			"guest_bedroom_mimicking_aquarium": "Added to Orange, Green, Yellow, Red for the day (not Blue/Black); Mechanical and Tomorrow too if Electric Eel Aquarium.",
 			"royal_scepter": {
 				"pickup": "Colour chosen on first pickup from initial place or Entrance Hall; filter lasts the day even if the Scepter leaves inventory",
 				"change": "Once per day; disables all colour filters, enables new one, re-enables Banner colour immediately, Greenhouse/Furnace at next draft",
@@ -1053,7 +1051,8 @@
 					"Blue: 50/50 either A: Toolshed, Shelter, Shrine to positions 1-3 then 50% Schoolhouse to 1, or B: Shrine, Shelter, Schoolhouse to 1-3 then 50% Toolshed to 1",
 					"Black or Draxus: Tomb first"
 				]
-			}
+			},
+			"guess_bedroom_mimicking_aquarium": "Guess Bedroom (an upgrade of the Guest Bedroom) mimicking an Aquarium: Added to Orange, Green, Yellow, Red for the day (not Blue/Black); Mechanical and Tomorrow too if Electric Eel Aquarium."
 		}
 	},
 	"special_draws_checked_first": {
