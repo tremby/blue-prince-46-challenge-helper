@@ -110,6 +110,9 @@ pub struct DrawState {
 	/// Rooms whose rarity was set by the Conservatory or the Gear Wrench.
 	/// Their Dynamic Rarity is permanently ignored.
 	pub overrides: BTreeMap<String, Rarity>,
+	/// Floorplans with more than one copy in the pool (the Chamber of Mirrors' permanent
+	/// duplicates); for the draws (not used by the rules here).
+	pub copies: BTreeMap<String, u32>,
 }
 
 impl DrawState {
@@ -132,6 +135,134 @@ impl DrawState {
 	/// "Early Days [n]": the first n days, unless Veteran Mode or Room 46.
 	pub fn early(&self, n: u32) -> bool {
 		self.day <= n && !self.veteran_on() && !self.room46
+	}
+}
+
+/// Bart's game, hardcoded until the tool can be configured (see the project notes).
+/// Room names are the data's.
+impl DrawState {
+	pub fn current() -> DrawState {
+		use Rarity::*;
+		let overrides: [(Rarity, &[&str]); 4] = [
+			(
+				Commonplace,
+				&[
+					"Attic",
+					"Trophy Room",
+					"Study",
+					"Utility Closet",
+					"Boiler Room",
+					"Coat Check",
+					"Mail Room",
+					"Observatory",
+					"Aquarium",
+					"Her Ladyship's Chamber",
+					"West Wing Hall",
+					"Courtyard",
+					"Greenhouse",
+					"Commissary",
+					"Showroom",
+					"Laundry Room",
+					"Dovecote",
+					"Clock Tower",
+					"Vestibule",
+					"Treasure Trove",
+				],
+			),
+			(
+				Standard,
+				&[
+					"Rotunda",
+					"Parlor",
+					"Pantry",
+					"Drawing Room",
+					"Pump Room",
+					"Workshop",
+					"Conference Room",
+					"Master Bedroom",
+					"Hallway",
+					"East Wing Hall",
+					"Secret Passage",
+					"Foyer",
+					"Great Hall",
+					"Cloister",
+					"Chapel",
+					"Casino",
+					"Mechanarium",
+					"Throne Room",
+					"Lost & Found",
+				],
+			),
+			(
+				Unusual,
+				&[
+					"Walk-In Closet",
+					"Office",
+					"Chamber of Mirrors",
+					"Laboratory",
+					"Guest Bedroom",
+					"Passageway",
+					"Patio",
+					"Gymnasium",
+					"Furnace",
+				],
+			),
+			(
+				Rare,
+				&[
+					"Rumpus Room",
+					"Library",
+					"Bedroom",
+					"Servant's Quarters",
+					"Bunk Room",
+					"Corridor",
+					"Lavatory",
+					"Archives",
+					"Darkroom",
+				],
+			),
+		];
+		DrawState {
+			day: 150,
+			veteran: Veteran::Off,
+			room46: true,
+			solarium: false,
+			counters: Counters {
+				// Bart: well over 8.
+				drafting_studio_drafts: 8,
+				..Counters::default()
+			},
+			flags: Flags {
+				// At B8 (a fixed piece here).
+				foundation_present: true,
+				west_gate_open: true,
+				..Flags::default()
+			},
+			conservatory_in_pool: true,
+			morning_rooms: 0,
+			overrides: overrides
+				.iter()
+				.flat_map(|&(r, rooms)| rooms.iter().map(move |room| (room.to_string(), r)))
+				.collect(),
+			copies: [
+				("Parlor", 3),
+				("Workshop", 2),
+				("Den", 2),
+				("Wine Cellar", 2),
+				("Aquarium", 2),
+				("Observatory", 2),
+				("Dining Room", 2),
+				("Cloister", 2),
+			]
+			.into_iter()
+			.map(|(room, n)| (room.to_string(), n))
+			.collect(),
+		}
+	}
+
+	/// How many copies of a floorplan are in the pool (1 unless listed).
+	pub fn copies(&self, room: &str) -> u32 {
+		self.copies.get(room).copied().unwrap_or(1)
 	}
 }
 
@@ -173,6 +304,8 @@ struct Data {
 	library_fallback: Vec<String>,
 	usual: BTreeMap<String, Rarity>,
 	displayed: BTreeMap<String, Rarity>,
+	/// Every floorplan in the sheet, unlockable ones included.
+	sheet: std::collections::BTreeSet<String>,
 }
 
 static DATA: LazyLock<Data> = LazyLock::new(load);
@@ -210,7 +343,9 @@ fn load() -> Data {
 
 	// The sheet's rows with no unlock; the first row of a name wins.
 	let mut usual = BTreeMap::new();
+	let mut sheet = std::collections::BTreeSet::new();
 	for row in d["rooms_all_from_sheet"]["rows"].as_array().expect("rows") {
+		sheet.insert(row["name"].as_str().expect("name").to_string());
 		if row["unlock"].is_null()
 			&& let Some(r) = row["rarity_usual_dynamic"]
 				.as_str()
@@ -248,6 +383,7 @@ fn load() -> Data {
 		library_fallback,
 		usual,
 		displayed,
+		sheet,
 	}
 }
 
@@ -259,6 +395,11 @@ pub fn usual(room: &str) -> Option<Rarity> {
 /// The rarity shown in the directory, and what resetting a room's rarity sets.
 pub fn displayed(room: &str) -> Option<Rarity> {
 	DATA.displayed.get(room).copied()
+}
+
+/// Whether the sheet has a floorplan of this name (unlockable ones included).
+pub fn in_sheet(room: &str) -> bool {
+	DATA.sheet.contains(room)
 }
 
 /// Every room with a usual rarity.
@@ -645,6 +786,41 @@ mod tests {
 			fallback_order(Rare, true),
 			[Rare, Unusual, Standard, Commonplace]
 		);
+	}
+
+	#[test]
+	fn current_state() {
+		let s = DrawState::current();
+		let sw = Switches::default();
+		assert_eq!(era(&s), Era::Late);
+		assert_eq!(s.overrides.len(), 57);
+		for room in s.overrides.keys().chain(s.copies.keys()) {
+			assert!(in_sheet(room), "{room}");
+		}
+		assert_eq!(
+			(s.copies("Parlor"), s.copies("Den"), s.copies("Study")),
+			(3, 2, 1)
+		);
+		let blocks = drafting_blocks(&s);
+		assert_eq!(blocks.keys().collect::<Vec<_>>(), [&"Drafting Studio"]);
+		assert!((blocks["Drafting Studio"] - 0.3).abs() < 1e-12);
+		// The only random rule left is the Foundation's, on the Billiard Room.
+		let devs = deviations(&s, &sw);
+		let random: Vec<_> = devs
+			.keys()
+			.filter(|r| !s.overrides.contains_key(*r))
+			.collect();
+		assert_eq!(random, ["Billiard Room"]);
+		assert_eq!(devs["Billiard Room"], [0.0, 0.7, 0.3, 0.0]);
+		for (room, &r) in &s.overrides {
+			let mut want = [0.0; 4];
+			want[r.index()] = 1.0;
+			assert_eq!(
+				dynamic_rarity_distribution(room, &s, &sw),
+				Some(want),
+				"{room}"
+			);
+		}
 	}
 
 	#[test]
