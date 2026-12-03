@@ -8,16 +8,16 @@
 			"D": "Dexerto / Dot Esports / similar guide sites (lowest trust; used only for room numbers and some gem costs)",
 			"I": "Inference by the research session; not stated by a source",
 			"P": "User-supplied spreadsheet (appears to be the same data the wiki cites for its rarity table); treated as primary",
-			"U": "User-supplied patch 1.7 community post on Conditional Filters; trusted by the user; overrides P and W where they differ"
+			"U": "User-supplied patch 1.7 community post on Conditional Filters; trusted by the user; overrides P and W where they differ (same author as R). URL: https://www.reddit.com/r/BluePrince/comments/1m4eer1/drafting_mechanics_conditional_filters_making/",
+			"R": "User-supplied Reddit thread by TFMurphy on room-deck drafting (code reading, 1.05.1, Runback section updated later); supersedes W where they differ. URL: https://www.reddit.com/r/BluePrince/comments/1lu20ky/drafting_mechanics_drawing_from_the_room_decks/"
 		},
 		"known_gaps": [
 			"Day-bracket boundaries for the rarity table (Fextralife: Days 1-5, 6-24, 25+) are not stated in the sheet.",
 			"Fextralife disagrees with the sheet for late slot 3 at ranks 6-9 (possible newer patch). Sheet used as primary.",
-			"Runback filter keying (base vs dynamic rarity, which rooms) not read.",
 			"Chances for Garage, Morning Room and Utility Closet forced draws not read.",
-			"Exact definitions of round, draft, Early Days [n] and Veteran Mode trigger not read.",
 			"Wiki pages were read via a summarising tool, so wiki-sourced numbers should be spot-checked.",
-			"Priority filters: timing is per slot Draw 1 (U); interaction with the deck-size check and whether the Aquarium is in the Violet list remain unknown."
+			"Priority filters: timing is per slot Draw 1 (U); the deck-size check counts accepted cards (R); whether the Aquarium is in the Violet list remains unknown.",
+			"Source R is written for 1.05.1 (Runback section revised later); not re-verified against 1.7.x."
 		],
 		"game_version": {
 			"target": "latest available",
@@ -25,8 +25,13 @@
 			"data_vintage": "The spreadsheet has no version label and predates 1.7 on Blueprints (50% -> 40%), Shops (25% -> 30%) and Secret Passage. Source U (patch 1.7 community post) is trusted and overrides the sheet and wiki on these; the corrected values are now in the primary fields below as well as in conditional_filters_v1_7."
 		},
 		"revisions": [
-			"2026-12-02 rev 2: patch 1.7 values (Blueprints 40%, Shops 30%, Secret Passage filter move) folded into sheet_room_chance_buffs, effect_triggered and notes; original sheet values kept as chance_sheet_original."
-		]
+			"2026-12-02 rev 2: patch 1.7 values (Blueprints 40%, Shops 30%, Secret Passage filter move) folded into sheet_room_chance_buffs, effect_triggered and notes; original sheet values kept as chance_sheet_original.",
+			"2026-12-02 rev 3: source R (deck construction per Exit List, fallback order, failed draws, Any Draws, Rare Check, validation, Runback filter, Conservatory details) and the URLs of sources R and U."
+		],
+		"sources_urls": {
+			"R": "https://www.reddit.com/r/BluePrince/comments/1lu20ky/drafting_mechanics_drawing_from_the_room_decks/",
+			"U": "https://www.reddit.com/r/BluePrince/comments/1m4eer1/drafting_mechanics_conditional_filters_making/"
+		}
 	},
 	"rarity_order": [
 		"Commonplace",
@@ -557,11 +562,20 @@
 			"  3. First five drafts with 0-1 gems: 20% Gem / 80% Free.",
 			"  4. Otherwise by rank: ranks 7-9 93.75% Gem; ranks 5-6 87.5% Gem; ranks 1-4 75% Gem; else Free."
 		],
-		"note_on_step_order": "I: the bullets above are transcribed from a summarising fetch; the precedence between steps 2-4 should be re-checked against the page."
+		"note_on_step_order": "Confirmed by R: slot 2 tables and slot 3 steps match; precedence is: slot 2 Rare Check, then <2 drafts, then <5 drafts, then rank rolls.",
+		"rare_check_to_gem_requirements": {
+			"Veteran Mode": "3rd draft or later",
+			"Day 1": "6th",
+			"Day 2": "5th",
+			"Day 3": "4th",
+			"Day 4+": "always",
+			"note": "Confirms the forced-Free rule (first 6-Day drafts, 2 under Veteran Mode). (R)"
+		},
+		"slot3_redraws": "Slot 3 makes a Free draw only on the initial draw and first redraw; from the second redraw on it is always a Gem draw. If slot 2 earned a Rare Check, slot 3 does too. (R)"
 	},
 	"deck_structure": {
 		"source": "W Drafting/Advanced",
-		"decks": "8 decks = {Free (base gem cost 0), Gem (base gem cost > 0)} x {Commonplace, Standard, Unusual, Rare}. Split uses BASE gem cost ignoring modifiers (Axe, Terrace etc.). Rarity used is Dynamic Rarity.",
+		"decks": "Built per Exit List when drafting from a new exit: 8 decks = {Free (no base gem cost), Gem (base gem cost > 0, axed costs included)} x {Commonplace..Rare by Dynamic or manual rarity}. Duplicates counted up to the maximum in any single Exit List at the location. Blocked rooms excluded. Shuffled once; offered cards are discarded to the bottom and stay filtered until a reshuffle or a new exit. (R)",
 		"order_within_deck": "Each deck is uniformly shuffled at draft start; a draw takes the EARLIEST floorplan in the chosen deck that passes filters, then discards it. Decks are occasionally reshuffled. Net effect: uniform over eligible floorplans in the chosen deck, without replacement between reshuffles.",
 		"required_deck_size": {
 			"free_decks": 3,
@@ -587,31 +601,77 @@
 			},
 			"size_counts": "floorplans in the deck that survive filters (duplicates count separately)"
 		},
-		"fallback": "If chosen deck is too small, mark the next unmarked deck in priority order Commonplace > Standard > Unusual > Rare within the same Free/Gem group, repeat until large enough. Then choose uniformly at random among marked decks with size >= 1 (I: 'marked' includes the originally chosen deck and every deck marked while searching)."
+		"fallback": "R: search order is descending below the rolled rarity, then ascending above it (Standard: Commonplace, Unusual, Rare; Unusual: Standard, Commonplace, Rare; Rare: Unusual, Standard, Commonplace; Commonplace: Standard, Unusual, Rare). Library: rolled rarity, then Rare, Unusual, Standard, Commonplace. Every deck with >=1 passing card is marked; stop at the first deck reaching its required size; choose uniformly among marked decks. Draw 1 and Draw 3 use all marked decks if none reaches its size. Supersedes the earlier fixed Commonplace-first order (W).",
+		"fallback_order_by_rolled_rarity": {
+			"Commonplace": [
+				"Commonplace",
+				"Standard",
+				"Unusual",
+				"Rare"
+			],
+			"Standard": [
+				"Standard",
+				"Commonplace",
+				"Unusual",
+				"Rare"
+			],
+			"Unusual": [
+				"Unusual",
+				"Standard",
+				"Commonplace",
+				"Rare"
+			],
+			"Rare": [
+				"Rare",
+				"Unusual",
+				"Standard",
+				"Commonplace"
+			],
+			"Library_any_roll": [
+				"rolled",
+				"Rare",
+				"Unusual",
+				"Standard",
+				"Commonplace"
+			]
+		}
 	},
 	"filters_in_order": [
-		"Discard filter (already-drafted floorplans excluded until their deck is reshuffled)",
-		"Rooms drawn in the previous round excluded",
-		"Rooms drawn in an earlier slot this round excluded",
-		"Library / Crown of the Blueprints special filtering",
-		"Room-specific restrictions (Freezer one-day cooldown, Trophy Room blocked until Room 46 or a trophy, Blessing of the Monk removal, Repellent item etc.)"
+		"Discard filter",
+		"Runback filter (first round: chance by effective rarity; later rounds: all of the previous round's cards; exempt if 3+ copies)",
+		"Double Down filter (cards in earlier slots)",
+		"Library filter",
+		"Ignore filter (Freezer, Rumpus Room, Crown of the Blueprints cooldowns)",
+		"Room-specific restrictions (Trophy Room gate, Blessing of the Monk, Repellent)",
+		"Conditional filters (Draw 1 only)"
 	],
 	"runback_filter": {
-		"source": "W",
+		"source": "R",
 		"chance_percent_by_rarity": {
 			"Commonplace": 60,
 			"Standard": 80,
 			"Unusual": 90,
 			"Rare": 99
 		},
-		"notes": "First round of a draft only, and not the first draft of the day. Rolled once per round per room, applies to all duplicates. Secret Passage drafts leave the filter empty for the next draft. Prism Key sets it. West Path drafting ignores it.",
-		"open_question": "Which rarity (base or dynamic) and which set of rooms (previous draft's offered rooms?) it keys on is not stated in what was read."
+		"keyed_on": "effective rarity (dynamic or manual); the three cards of the last round of the previous manor draft",
+		"first_round": "rolled once per card at the start of the round; all copies of a blocked room are blocked; applies to all Free, Gem and Any draws that round",
+		"later_rounds": "all three cards of the previous round, plus cards from other mechanics, are blocked outright",
+		"empty_when": [
+			"first round of the first draft of the day",
+			"after a draft from Secret Passage or Spare Secret Passage (not Prism Key)"
+		],
+		"ignored": "Outer Room drafts",
+		"hidden_draws_counted": [
+			"Secret Garden Key and Key 8 (hidden random draw)",
+			"Berry Picker blessing (hidden draw, Library rules without Bookshop, weighted rooms or duct draws)"
+		],
+		"exemption": "floorplan with >=3 copies in the decks at the start of the draft is exempt for that draft; copies counted as the maximum in any single Exit List; re-evaluated per location",
+		"caveat": "Exemption added to the thread later; not confirmed for 1.7.3 by its author"
 	},
 	"priority_draws": {
 		"source": "W",
 		"semantics": "Active on Draw 1 of each slot (U); each listed floorplan independently accepted or rejected per filter; accepted floorplans surviving other filters compete only with each other, else Draw 2 (plain random) runs. Multiple sources on one room combine as 1 - prod(1 - p) (Aquarium: 3% and 13% give 15.61%). Same filter twice does not stack.",
 		"open_questions": [
-			"Is the required-deck-size check made before or after removing non-accepted floorplans?",
 			"Is the Aquarium in the Violet list?"
 		],
 		"always_active": [
@@ -798,7 +858,7 @@
 			"Compass: rotation odds only"
 		],
 		"conditional_filters_v1_7": {
-			"source": "U (patch 1.7 community post)",
+			"source": "U (patch 1.7 Conditional Filters thread, TFMurphy): https://www.reddit.com/r/BluePrince/comments/1m4eer1/drafting_mechanics_conditional_filters_making/",
 			"applies_to": "Draw 1 of every slot",
 			"colour_filters": {
 				"Blue": {
@@ -1045,17 +1105,18 @@
 		}
 	},
 	"draw_attempts": [
-		"Attempt 1: everything including priority draws.",
-		"Attempt 2: ignore priority draws; fails if none of the relevant decks is large enough.",
-		"Attempt 3: reshuffle the four relevant decks (restoring their discarded floorplans), repeat attempt 2 with the same initial rarity selection.",
-		"Attempt 4: always a Closet."
+		"Draw 1: conditional (priority) filters on, rarity roll r0; fails only if no accepted card exists in the group; if no deck reaches its size, all marked decks go to selection (R).",
+		"Draw 2: conditional filters off, NEW rarity roll r1; fails if no deck reaches its required size (R).",
+		"Draw 3: shuffle the group (discards return), reuse r1; fails only if no card exists at all (R).",
+		"All three fail: Closet (R)."
 	],
 	"validation_after_slots": [
-		"Duplicate rooms across slots: earliest duplicate slot rerolled as an Any Draw with the priority filter.",
-		"Three Dead Ends (non-Cloister-of-Draxus draft): slot 2 rerolled as Any Draw, no priority, excluding Dead Ends.",
-		"Cloister of Draxus: non-Dead-End slots rerolled as Any Draws restricted to Dead Ends.",
-		"Gem room in slot 1: slot 1 rerolled as a Free draw.",
-		"Display sort: by gem cost ascending, ties by Dynamic Rarity most common first."
+		"Skipped for the Outer Room and rounds with no Free/Gem draws; only slots 1-2 validated if slot 3 was special; only slot 1 if slots 2 and 3 were both special (R).",
+		"Repeat: first slot holding the card rerolled as an Any Draw WITH conditional filters, excluding cards in the validated slots.",
+		"Three Dead Ends (outside Cloister of Draxus): slot 2 rerolled as Any Draw, no conditional filters, Dead Ends removed.",
+		"Cloister of Draxus: every validated slot that is not a Dead End is rerolled as an Any Draw restricted to Dead Ends.",
+		"Gem cost (even axed) in slot 1: Free draw without conditional filters; shuffle Free group on failure; in the Cloister of Draxus a Dead-End-only draw follows.",
+		"Sort validated slots by base gem cost then by rarity (dynamic or manual), lowest first; displayed slot order is NOT the draw slot."
 	],
 	"rotation_for_L_and_T_rooms": {
 		"source": "W Drafting/Advanced (affects orientation and therefore doors, not which room is offered)",
@@ -5343,7 +5404,9 @@
 			"fallback_if_fewer_than_3": "3 random from all 86 ignoring filters (may include bugged entries)",
 			"clicking_counts_as_change": true,
 			"options_available": "not stated; assumed any of four (I)",
-			"cost": "not stated"
+			"cost": "not stated",
+			"morning_room": "cannot have its rarity changed (R)",
+			"late_game_list": "once the reduced pool has fewer than 3 rooms the Conservatory offers from the full changeable list, which has three broken entries per day showing the last-viewed plan's rarity (R)"
 		},
 		"gear_wrench": {
 			"rooms": "Mechanical rooms only",
@@ -5361,5 +5424,12 @@
 			"Rare": 2.0
 		},
 		"illustration_assumptions": "initial pool by usual rarity; free decks 14/11/9/5, gem decks 10/8/12/4; no duplicates; no fallback"
+	},
+	"any_draw": {
+		"source": "R",
+		"rarity": "rolled as usual",
+		"count": "passing cards of that rarity summed over Free and Gem decks, against the Free size limit (3)",
+		"deck_group_choice": "proportional to each group's passing count",
+		"fallback": "same order; failure shuffles all 8 decks and repeats with the same rarity; if still failing the card is unchanged"
 	}
 }
