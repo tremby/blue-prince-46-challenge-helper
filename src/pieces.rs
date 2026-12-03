@@ -17,11 +17,50 @@ pub enum Role {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Color {
-	Blue,
-	Violet,
 	Red,
-	Rainbow,
+	Blue,
+	Black,
+	Yellow,
+	Orange,
+	Violet,
+	Green,
 }
+
+impl Color {
+	pub const ALL: [Color; 7] = [
+		Color::Red,
+		Color::Blue,
+		Color::Black,
+		Color::Yellow,
+		Color::Orange,
+		Color::Violet,
+		Color::Green,
+	];
+}
+
+/// A set of colors; a floorplan counts fully as each of its colors.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Colors(u8);
+
+impl Colors {
+	pub const ALL: Colors = Colors((1 << Color::ALL.len()) - 1);
+
+	pub const fn one(c: Color) -> Colors {
+		Colors(1 << c as u8)
+	}
+
+	pub const fn has(self, c: Color) -> bool {
+		self.0 & (1 << c as u8) != 0
+	}
+
+	pub fn iter(self) -> impl Iterator<Item = Color> {
+		Color::ALL.into_iter().filter(move |&c| self.has(c))
+	}
+}
+
+const BLUE: Colors = Colors::one(Color::Blue);
+const VIOLET: Colors = Colors::one(Color::Violet);
+const RED: Colors = Colors::one(Color::Red);
 
 #[derive(Debug)]
 pub struct PieceDef {
@@ -29,7 +68,13 @@ pub struct PieceDef {
 	pub long: &'static str,
 	pub ctype: CellType,
 	pub role: Role,
-	pub color: Color,
+	/// Its colors now, which decide which color boosts apply in draws.
+	pub colors: Colors,
+	/// Its colors before any upgrade.
+	pub original_colors: Colors,
+	/// The upgrade it has in this game, where that matters (named as Bart
+	/// gave them; other upgrades aren't modelled).
+	pub upgrade: Option<&'static str>,
 	/// Fixed pieces only: position and connections.
 	pub fixed: Option<(Pos, Dirs)>,
 	/// Fixed pieces only: whether it's an entry.
@@ -140,7 +185,9 @@ const DEFAULT: PieceDef = PieceDef {
 	long: "",
 	ctype: CellType::X,
 	role: Role::Free,
-	color: Color::Blue,
+	colors: BLUE,
+	original_colors: BLUE,
+	upgrade: None,
 	fixed: None,
 	entry: false,
 	base_cost: 0,
@@ -172,13 +219,15 @@ roster! {
 	DRW = "drw", "drawing-room", T, Free, base_cost: 1;
 	SEC = "sec", "security", T, Free, base_cost: 1;
 	DIN = "din", "dining-room", T, Free;
-	AQM = "aqm", "aquarium", T, Free, color: Color::Rainbow, base_cost: 1;
+	AQM = "aqm", "aquarium", T, Free, colors: Colors::ALL, original_colors: Colors::ALL,
+		upgrade: Some("starfish aquarium"), base_cost: 1;
 	CNF = "cnf", "conference-room", T, Free;
-	SPR = "spr", "spare-room", I, Constrained, color: Color::Violet;
+	SPR = "spr", "spare-room", I, Constrained, colors: VIOLET,
+		upgrade: Some("spare master bedroom");
 	RUM = "rum", "rumpus-room", I, Free, base_cost: 1;
 	DRF = "drf", "drafting-studio", I, Free, base_cost: 2;
 	WOR = "wor", "workshop", I, Free;
-	PAR = "par", "parlor", L, Constrained, color: Color::Red;
+	PAR = "par", "parlor", L, Constrained, colors: RED, upgrade: Some("funeral parlor");
 	BIL = "bil", "billiard-room", L, Free;
 	NOO = "noo", "nook", L, Free;
 	MUS = "mus", "music-room", L, Free, base_cost: 2;
@@ -187,7 +236,7 @@ roster! {
 	OFF = "off", "office", L, Free, base_cost: 2;
 	LIB = "lib", "library", L, Free;
 	LAB = "lab", "laboratory", L, Free, base_cost: 1;
-	CLO = "clo", "closet", D, Constrained, color: Color::Red;
+	CLO = "clo", "closet", D, Constrained, colors: RED, upgrade: Some("empty closet");
 	STU = "stu", "study", D, Free;
 	WLK = "wlk", "walk-in-closet", D, Free, base_cost: 1;
 	ATT = "att", "attic", D, Free, base_cost: 3, axed: true;
@@ -242,6 +291,18 @@ mod tests {
 			),
 			(3, 3, 0, 1, 0, 0)
 		);
+	}
+
+	#[test]
+	fn colors() {
+		let non_blue: Vec<PieceId> = PieceId::all().filter(|p| p.def().colors != BLUE).collect();
+		assert_eq!(non_blue, [AQM, SPR, PAR, CLO]);
+		assert!(PieceId::all().all(|p| p.def().original_colors.has(Color::Blue)));
+		assert_eq!(AQM.def().colors.iter().count(), 7);
+		for p in PieceId::all() {
+			let d = p.def();
+			assert_eq!(d.upgrade.is_some(), d.colors != BLUE || p == AQM, "{p}");
+		}
 	}
 
 	#[test]

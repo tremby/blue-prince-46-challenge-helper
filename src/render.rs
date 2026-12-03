@@ -3,7 +3,7 @@
 
 use crate::geom::{CellType, Dir, NCOLS, NROWS, Pos};
 use crate::grid::{Grid, Occupant};
-use crate::pieces::{Color, ENT, GAR, PieceId, Role, UTI};
+use crate::pieces::{Color, Colors, ENT, GAR, PieceId, Role, UTI};
 
 pub const RESET: &str = "\x1b[0m";
 pub const YELLOW: &str = "\x1b[33m";
@@ -71,16 +71,21 @@ impl Border {
 	}
 }
 
-const ANSI_FG: [(Color, &str); 3] = [
-	(Color::Blue, BRIGHT_BLUE),
-	(Color::Violet, "\x1b[95m"),
+const ANSI_FG: [(Color, &str); 7] = [
 	(Color::Red, "\x1b[91m"),
+	(Color::Blue, BRIGHT_BLUE),
+	(Color::Black, "\x1b[90m"),
+	(Color::Yellow, "\x1b[93m"),
+	(Color::Orange, "\x1b[33m"),
+	(Color::Violet, "\x1b[95m"),
+	(Color::Green, "\x1b[92m"),
 ];
 
 /// A piece's name (short or long) in its color.
 pub fn colored_name(p: PieceId, name: &str) -> String {
-	match p.def().color {
-		Color::Rainbow => {
+	let colors = p.def().colors;
+	match colors.iter().next() {
+		_ if colors == Colors::ALL => {
 			const RAINBOW: [u8; 8] = [95, 34, 94, 96, 92, 93, 33, 91];
 			let chars: Vec<char> = name.chars().collect();
 			let last = chars.len().saturating_sub(1).max(1);
@@ -93,10 +98,12 @@ pub fn colored_name(p: PieceId, name: &str) -> String {
 				})
 				.collect()
 		}
-		c => {
+		// Several colors (none yet besides all of them): the first.
+		Some(c) => {
 			let code = ANSI_FG.iter().find(|(k, _)| *k == c).unwrap().1;
 			format!("{code}{name}")
 		}
+		None => name.to_string(),
 	}
 }
 

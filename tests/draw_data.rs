@@ -3,7 +3,7 @@
 
 use pipes::exits::Exit;
 use pipes::geom::{CellType, Dir, Pos};
-use pipes::pieces::{self, POOL_TOTALS, PieceId};
+use pipes::pieces::{self, Color, POOL_TOTALS, PieceId};
 use pipes::rules;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -173,6 +173,29 @@ fn patch_1_7_colour_chances() {
 		if label.starts_with("Shops (King)") {
 			assert_eq!(row["chance"], 0.3);
 		}
+	}
+}
+
+#[test]
+fn original_colors_match_sheet() {
+	let d = data();
+	let rows = d["rooms_all_from_sheet"]["rows"].as_array().unwrap();
+	for (piece, _) in ROOMS {
+		let name = room_name(&d, piece);
+		let row = rows
+			.iter()
+			.find(|r| r["name"] == name.as_str() && r["unlock"].is_null())
+			.unwrap_or_else(|| panic!("{name} not in the sheet"));
+		let want: Vec<Color> = match row["colour"].as_str().unwrap() {
+			"All" => Color::ALL.to_vec(),
+			"Blue" => vec![Color::Blue],
+			other => panic!("{piece}: unexpected sheet colour {other}"),
+		};
+		assert_eq!(
+			piece.def().original_colors.iter().collect::<Vec<_>>(),
+			want,
+			"{piece}"
+		);
 	}
 }
 
