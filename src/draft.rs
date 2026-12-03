@@ -496,7 +496,7 @@ impl Gems {
 		let bracelet = state.resources.bracelet;
 		let needed = |p: &PieceId| {
 			!state.grid.has(*p)
-				&& p.def().cost > 0
+				&& p.def().cost() > 0
 				&& (HARD_RULE_PIECES.contains(p) || priority(*p) >= 1.0)
 		};
 		let mut upcoming: Vec<PieceId> = plan_order.iter().copied().filter(needed).collect();
@@ -523,7 +523,7 @@ impl Gems {
 			+ if self.bracelet {
 				0
 			} else {
-				piece.def().cost as i32
+				piece.def().cost() as i32
 			}
 	}
 
@@ -540,7 +540,7 @@ impl Gems {
 			.filter(|&p| Some(p) != piece)
 			.take(RESERVE_PIECES)
 			.collect();
-		(next.iter().map(|p| p.def().cost as i32).sum(), next)
+		(next.iter().map(|p| p.def().cost() as i32).sum(), next)
 	}
 
 	/// How much spending `spend` gems on `piece` counts against it, in

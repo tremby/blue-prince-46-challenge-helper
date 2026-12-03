@@ -1015,7 +1015,7 @@ impl Repl {
 							format!("{how} {}{}", fit_str(f), afford(a.piece, g))
 						})
 						.collect();
-					let cost = match (gems.bracelet, a.piece.def().cost) {
+					let cost = match (gems.bracelet, a.piece.def().cost()) {
 						(true, _) | (_, 0) => String::new(),
 						(false, c) => format!(" (costs {c} gem{})", if c == 1 { "" } else { "s" }),
 					};

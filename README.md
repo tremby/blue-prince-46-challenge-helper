@@ -184,6 +184,7 @@ clockwise, through the legal ones, for a gem each (free when drafting from `rot`
 Redraws are sometimes possible.
 Some pieces cost gems, paid on committing to one (`place`), unless you have the bracelet; a draw
 may offer pieces you can't afford.
+`att` and `tro` have had their costs axed (in the game this tool is set up for), so they're free.
 `rm8` is never drawn: it's placed with key 8, from `gal`, used at a locked edge pointing into
 row 8.
 So `draw` won't take it, and when it could go in the drafted cell, `draft` says to `place rm8` if

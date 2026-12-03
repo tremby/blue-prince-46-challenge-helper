@@ -595,7 +595,7 @@ impl State {
 		let cost = if self.resources.bracelet {
 			0
 		} else {
-			piece.def().cost as i32
+			piece.def().cost() as i32
 		};
 		let drawn = self.draft.as_ref().and_then(|d| {
 			d.draws

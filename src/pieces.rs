@@ -34,9 +34,18 @@ pub struct PieceDef {
 	pub fixed: Option<(Pos, Dirs)>,
 	/// Fixed pieces only: whether it's an entry.
 	pub entry: bool,
+	/// The gem cost it was created with, which decides its deck in draws.
+	pub base_cost: u8,
+	/// Whether its cost has been axed to 0 (permanently, in this game).
+	pub axed: bool,
+}
+
+impl PieceDef {
 	/// Gems to pay on choosing it from a draw (unless the player has the
 	/// bracelet).
-	pub cost: u8,
+	pub const fn cost(&self) -> u8 {
+		if self.axed { 0 } else { self.base_cost }
+	}
 }
 
 /// A piece, as an index into [`PIECES`].
@@ -134,7 +143,8 @@ const DEFAULT: PieceDef = PieceDef {
 	color: Color::Blue,
 	fixed: None,
 	entry: false,
-	cost: 0,
+	base_cost: 0,
+	axed: false,
 };
 
 roster! {
@@ -146,44 +156,44 @@ roster! {
 
 	RM8 = "rm8", "room-8", L, Constrained;
 	PMP = "pmp", "pump-room", L, Constrained;
-	OBS = "obs", "observatory", L, Constrained, cost: 1;
+	OBS = "obs", "observatory", L, Constrained, base_cost: 1;
 	GAL = "gal", "gallery", I, Constrained;
-	LOK = "lok", "locker-room", I, Constrained, cost: 1;
-	BAL = "bal", "ballroom", I, Constrained, cost: 2;
-	GAR = "gar", "garage", D, Constrained, cost: 1;
+	LOK = "lok", "locker-room", I, Constrained, base_cost: 1;
+	BAL = "bal", "ballroom", I, Constrained, base_cost: 2;
+	GAR = "gar", "garage", D, Constrained, base_cost: 1;
 	SAU = "sau", "sauna", D, Constrained;
 	FRZ = "frz", "freezer", D, Constrained;
 	MIR = "mir", "chamber-of-mirrors", D, Constrained;
-	POL = "pol", "pool", T, Constrained, cost: 1;
-	BOI = "boi", "boiler-room", T, Constrained, cost: 1;
+	POL = "pol", "pool", T, Constrained, base_cost: 1;
+	BOI = "boi", "boiler-room", T, Constrained, base_cost: 1;
 
-	ROT = "rot", "rotunda", X, Free, cost: 3;
+	ROT = "rot", "rotunda", X, Free, base_cost: 3;
 	DEN = "den", "den", T, Free;
-	DRW = "drw", "drawing-room", T, Free, cost: 1;
-	SEC = "sec", "security", T, Free, cost: 1;
+	DRW = "drw", "drawing-room", T, Free, base_cost: 1;
+	SEC = "sec", "security", T, Free, base_cost: 1;
 	DIN = "din", "dining-room", T, Free;
-	AQM = "aqm", "aquarium", T, Free, color: Color::Rainbow, cost: 1;
+	AQM = "aqm", "aquarium", T, Free, color: Color::Rainbow, base_cost: 1;
 	CNF = "cnf", "conference-room", T, Free;
 	SPR = "spr", "spare-room", I, Constrained, color: Color::Violet;
-	RUM = "rum", "rumpus-room", I, Free, cost: 1;
-	DRF = "drf", "drafting-studio", I, Free, cost: 2;
+	RUM = "rum", "rumpus-room", I, Free, base_cost: 1;
+	DRF = "drf", "drafting-studio", I, Free, base_cost: 2;
 	WOR = "wor", "workshop", I, Free;
 	PAR = "par", "parlor", L, Constrained, color: Color::Red;
 	BIL = "bil", "billiard-room", L, Free;
 	NOO = "noo", "nook", L, Free;
-	MUS = "mus", "music-room", L, Free, cost: 2;
-	TRO = "tro", "trophy-room", L, Free;
+	MUS = "mus", "music-room", L, Free, base_cost: 2;
+	TRO = "tro", "trophy-room", L, Free, base_cost: 5, axed: true;
 	PAN = "pan", "pantry", L, Free;
-	OFF = "off", "office", L, Free, cost: 2;
+	OFF = "off", "office", L, Free, base_cost: 2;
 	LIB = "lib", "library", L, Free;
-	LAB = "lab", "laboratory", L, Free, cost: 1;
+	LAB = "lab", "laboratory", L, Free, base_cost: 1;
 	CLO = "clo", "closet", D, Constrained, color: Color::Red;
 	STU = "stu", "study", D, Free;
-	WLK = "wlk", "walk-in-closet", D, Free, cost: 1;
-	ATT = "att", "attic", D, Free, cost: 3;
+	WLK = "wlk", "walk-in-closet", D, Free, base_cost: 1;
+	ATT = "att", "attic", D, Free, base_cost: 3, axed: true;
 	STO = "sto", "storeroom", D, Free;
 	WCL = "wcl", "wine-cellar", D, Free;
-	VAU = "vau", "vault", D, Free, cost: 3;
+	VAU = "vau", "vault", D, Free, base_cost: 3;
 	UTI = "uti", "utility-closet", D, Constrained;
 	CCK = "cck", "coat-check", D, Free;
 	MRM = "mrm", "mail-room", D, Free;
@@ -217,16 +227,20 @@ mod tests {
 
 	#[test]
 	fn costs() {
-		let total: u32 = PieceId::all().map(|p| p.def().cost as u32).sum();
-		assert_eq!(total, 28);
+		let total: u32 = PieceId::all().map(|p| p.def().cost() as u32).sum();
+		assert_eq!(total, 25);
+		let base: u32 = PieceId::all().map(|p| p.def().base_cost as u32).sum();
+		assert_eq!(base, 33);
 		assert_eq!(
 			(
-				ROT.def().cost,
-				VAU.def().cost,
-				ENT.def().cost,
-				OBS.def().cost
+				ROT.def().cost(),
+				VAU.def().cost(),
+				ENT.def().cost(),
+				OBS.def().cost(),
+				ATT.def().cost(),
+				TRO.def().cost()
 			),
-			(3, 3, 0, 1)
+			(3, 3, 0, 1, 0, 0)
 		);
 	}
 

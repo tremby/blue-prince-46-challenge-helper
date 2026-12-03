@@ -56,11 +56,6 @@ const ROOMS: [(PieceId, u64); 42] = [
 	(pieces::AQM, 44),
 ];
 
-/// Pieces whose registry cost differs from the data's base cost.
-/// The trophy room's cost is axed (the data keeps the original 5). Remove
-/// it as the registry catches up.
-const COST_EXCEPTIONS: [PieceId; 1] = [pieces::TRO];
-
 fn data() -> Value {
 	serde_json::from_str(DATA).expect("data/draw_data.json parses")
 }
@@ -142,11 +137,8 @@ fn costs_match_registry() {
 	let d = data();
 	let gem = col(&d, "gem_cost");
 	for (piece, no) in ROOMS {
-		if COST_EXCEPTIONS.contains(&piece) {
-			continue;
-		}
 		assert_eq!(
-			piece.def().cost as u64,
+			piece.def().base_cost as u64,
 			room(&d, no)[gem].as_u64().unwrap(),
 			"{piece} (room {no}, {})",
 			room(&d, no)[1]
